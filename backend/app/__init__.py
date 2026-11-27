@@ -69,6 +69,10 @@ def create_app():
     from app.routes.payments import payments_bp
     from app.routes.auth import auth_bp
     from app.routes.ml import ml_bp
+    from app.routes.clients import clients_bp
+    from app.routes.customers import customers_bp
+    from app.routes.applications import applications_bp
+    from app.routes.ocr import ocr_bp
 
     app.register_blueprint(claims_bp, url_prefix="/api/claims")
     app.register_blueprint(policies_bp, url_prefix="/api/policies")
@@ -77,6 +81,10 @@ def create_app():
     app.register_blueprint(payments_bp, url_prefix="/api/payments")
     app.register_blueprint(auth_bp, url_prefix="/api/auth")
     app.register_blueprint(ml_bp, url_prefix="/api/ml")
+    app.register_blueprint(clients_bp, url_prefix="/api/clients")
+    app.register_blueprint(customers_bp, url_prefix="/api/customers")
+    app.register_blueprint(applications_bp, url_prefix="/api/applications")
+    app.register_blueprint(ocr_bp, url_prefix="/api/ocr")
 
     # Root endpoint
     @app.route("/")

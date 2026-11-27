@@ -1,0 +1,193 @@
+from flask import Blueprint, request, jsonify
+from flask_jwt_extended import get_jwt_identity
+from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
+from app import db
+from app.models import Payment, Claim, User
+from app.auth_utils import role_required
+from datetime import date
+
+payments_bp = Blueprint("payments", __name__)
+
+
+def current_role():
+    user = User.query.filter_by(
+        user_id=int(get_jwt_identity())
+    ).first()
+    return user.role if user else None
+
+
+def approved_payment_query():
+    return Payment.query.join(
+        Claim, Payment.claim_id == Claim.claim_id
+    ).filter(func.lower(Claim.status) == "approved")
+
+
+def payment_to_dict(payment):
+    return {
+        "payment_id": payment.payment_id,
+        "claim_id": payment.claim_id,
+        "amount": float(payment.amount),
+        "payment_date": payment.payment_date.isoformat() if payment.payment_date else None,
+        "payment_method": payment.payment_method,
+        "payment_status": payment.payment_status
+    }
+
+
+@payments_bp.route("/", methods=["GET"])
+@role_required("Admin", "Payment")
+def get_payments():
+    if current_role() == "Payment":
+        payments = approved_payment_query().order_by(
+            Payment.payment_id
+        ).all()
+    else:
+        payments = Payment.query.order_by(Payment.payment_id).all()
+
+    return jsonify([payment_to_dict(p) for p in payments]), 200
+
+
+@payments_bp.route("/<int:payment_id>", methods=["GET"])
+@role_required("Admin", "Payment")
+def get_payment(payment_id):
+    if current_role() == "Payment":
+        payment = approved_payment_query().filter(
+            Payment.payment_id == payment_id
+        ).first()
+    else:
+        payment = db.session.get(Payment, payment_id)
+
+    if not payment:
+        return jsonify({"error": "Payment not found"}), 404
+
+    return jsonify(payment_to_dict(payment)), 200
+
+
+@payments_bp.route("/", methods=["POST"])
+@role_required("Admin", "Payment")
+def create_payment():
+    data = request.get_json(silent=True)
+
+    if not data:
+        return jsonify({"error": "JSON body is required"}), 400
+
+    required_fields = [
+        "claim_id", "amount", "payment_method", "payment_status"
+    ]
+    missing = [field for field in required_fields if field not in data]
+
+    if missing:
+        return jsonify({
+            "error": "Missing required fields",
+            "missing_fields": missing
+        }), 400
+
+    try:
+        claim_id = int(data["claim_id"])
+        claim = db.session.get(Claim, claim_id)
+
+        if not claim or (claim.status or "").lower() != "approved":
+            return jsonify({
+                "error": "Payment can only be created for an approved claim"
+            }), 403
+
+        new_payment = Payment(
+            claim_id=claim_id,
+            amount=float(data["amount"]),
+            payment_date=date.fromisoformat(data["payment_date"]) if data.get("payment_date") else None,
+            payment_method=data["payment_method"],
+            payment_status=data["payment_status"]
+        )
+        db.session.add(new_payment)
+        db.session.commit()
+
+        return jsonify({
+            "message": "Payment created successfully",
+            "payment": payment_to_dict(new_payment)
+        }), 201
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return jsonify({"error": "Invalid claim ID, amount or date"}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Invalid claim ID or database constraint"}), 409
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to create payment"}), 500
+
+
+@payments_bp.route("/<int:payment_id>", methods=["PUT"])
+@role_required("Admin", "Payment")
+def update_payment(payment_id):
+    if current_role() == "Payment":
+        payment = approved_payment_query().filter(
+            Payment.payment_id == payment_id
+        ).first()
+    else:
+        payment = db.session.get(Payment, payment_id)
+
+    if not payment:
+        return jsonify({"error": "Payment not found"}), 404
+
+    data = request.get_json(silent=True)
+    if not data:
+        return jsonify({"error": "JSON body is required"}), 400
+
+    if current_role() == "Payment":
+        allowed_fields = {"payment_date", "payment_method", "payment_status"}
+        if not data or not set(data.keys()).issubset(allowed_fields):
+            return jsonify({
+                "error": "Payment users can only update payment date, method and status"
+            }), 403
+
+    try:
+        if "claim_id" in data:
+            claim_id = int(data["claim_id"])
+            claim = db.session.get(Claim, claim_id)
+            if not claim or (claim.status or "").lower() != "approved":
+                return jsonify({"error": "Target claim must be approved"}), 403
+            payment.claim_id = claim_id
+
+        if "amount" in data:
+            payment.amount = float(data["amount"])
+        if "payment_date" in data:
+            payment.payment_date = date.fromisoformat(data["payment_date"]) if data["payment_date"] else None
+        if "payment_method" in data:
+            payment.payment_method = data["payment_method"]
+        if "payment_status" in data:
+            payment.payment_status = data["payment_status"]
+
+        db.session.commit()
+        return jsonify({
+            "message": "Payment updated successfully",
+            "payment": payment_to_dict(payment)
+        }), 200
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return jsonify({"error": "Invalid claim ID, amount or date"}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Invalid claim ID or database constraint"}), 409
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to update payment"}), 500
+
+
+@payments_bp.route("/<int:payment_id>", methods=["DELETE"])
+@role_required("Admin")
+def delete_payment(payment_id):
+    payment = db.session.get(Payment, payment_id)
+
+    if not payment:
+        return jsonify({"error": "Payment not found"}), 404
+
+    try:
+        db.session.delete(payment)
+        db.session.commit()
+        return jsonify({
+            "message": "Payment deleted successfully",
+            "payment_id": payment_id
+        }), 200
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to delete payment"}), 500

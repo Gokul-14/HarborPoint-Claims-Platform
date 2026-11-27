@@ -1,0 +1,152 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from app.models import Customer, CustomerDocument
+from app.services.ocr_service import (
+    extract_text_from_file,
+    verify_customer_document,
+)
+
+
+UPLOAD_ROOT = Path(__file__).resolve().parents[2] / "uploads"
+
+SUPPORTED_DOCUMENTS = {
+    "aadhaar",
+    "pan",
+    "bank_passbook",
+}
+
+IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_EXTENSIONS = IMAGE_EXTENSIONS | {".pdf"}
+
+
+def verify_customer_file(customer_id, document_type, uploaded_file):
+    """Verify a newly selected file without permanently storing it."""
+
+    document_type = document_type.strip().lower()
+
+    if document_type not in SUPPORTED_DOCUMENTS:
+        raise ValueError("Unsupported customer document type.")
+
+    customer = Customer.query.filter_by(
+        customer_id=customer_id
+    ).first()
+
+    if not customer:
+        raise LookupError("Customer not found.")
+
+    if not uploaded_file or not uploaded_file.filename:
+        raise ValueError("Please select a document.")
+
+    extension = Path(uploaded_file.filename).suffix.lower()
+
+    if extension not in SUPPORTED_EXTENSIONS:
+        raise ValueError("Only JPG, JPEG, PNG, WEBP and PDF files are supported.")
+
+    uploaded_file.stream.seek(0, 2)
+    file_size = uploaded_file.stream.tell()
+    uploaded_file.stream.seek(0)
+
+    maximum = (
+        10 * 1024 * 1024
+        if extension == ".pdf"
+        else 5 * 1024 * 1024
+    )
+
+    if file_size == 0 or file_size > maximum:
+        raise ValueError("Document file size is invalid.")
+
+    with TemporaryDirectory() as temporary_folder:
+        temporary_path = Path(temporary_folder) / f"document{extension}"
+        uploaded_file.save(temporary_path)
+        uploaded_file.stream.seek(0)
+
+        extracted_text = extract_text_from_file(temporary_path)
+
+    if not extracted_text:
+        return {
+            "customer_id": customer_id,
+            "document_type": document_type,
+            "overall_status": "Manual Review",
+            "message": "No readable text was detected. Please review the document.",
+        }
+
+    result = verify_customer_document(
+        document_type=document_type,
+        registered_name=customer.customer_name,
+        registered_address=customer.address,
+        extracted_text=extracted_text,
+    )
+
+    return {
+        "customer_id": customer_id,
+        "customer_name": customer.customer_name,
+        "document_type": document_type,
+        "overall_status": result["overall_status"],
+        "name_verification": result["name"],
+        "address_verification": result["address"],
+    }
+
+
+def verify_uploaded_customer_document(customer_id, document_type):
+    """Verify a customer document already stored on the server."""
+
+    document_type = document_type.strip().lower()
+
+    if document_type not in SUPPORTED_DOCUMENTS:
+        raise ValueError("Unsupported customer document type.")
+
+    customer = Customer.query.filter_by(
+        customer_id=customer_id
+    ).first()
+
+    if not customer:
+        raise LookupError("Customer not found.")
+
+    document = CustomerDocument.query.filter_by(
+        customer_id=customer_id,
+        document_type=document_type,
+    ).first()
+
+    if not document:
+        raise LookupError("Uploaded customer document not found.")
+
+    customer_folder = (
+        UPLOAD_ROOT / "customers" / str(customer_id)
+    ).resolve()
+
+    document_path = (
+        customer_folder / document.stored_filename
+    ).resolve()
+
+    if document_path.parent != customer_folder:
+        raise ValueError("Invalid document storage path.")
+
+    if not document_path.is_file():
+        raise FileNotFoundError("Stored customer document is missing.")
+
+    extracted_text = extract_text_from_file(document_path)
+
+    if not extracted_text:
+        return {
+            "customer_id": customer_id,
+            "document_type": document_type,
+            "overall_status": "Manual Review",
+            "message": "No readable text was detected.",
+        }
+
+    result = verify_customer_document(
+        document_type=document_type,
+        registered_name=customer.customer_name,
+        registered_address=customer.address,
+        extracted_text=extracted_text,
+    )
+
+    return {
+        "customer_id": customer_id,
+        "customer_name": customer.customer_name,
+        "document_type": document_type,
+        "overall_status": result["overall_status"],
+        "name_verification": result["name"],
+        "address_verification": result["address"],
+    }

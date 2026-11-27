@@ -1,0 +1,529 @@
+from pathlib import Path
+import re
+import unicodedata
+from difflib import SequenceMatcher
+import subprocess
+
+import pytesseract
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+from pdf2image import convert_from_path
+
+
+SUPPORTED_IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_FILE_TYPES = SUPPORTED_IMAGE_TYPES | {".pdf"}
+
+
+def preprocess_image(image):
+    """Normalize image orientation and improve OCR readability."""
+    image = ImageOps.exif_transpose(image)
+    image = image.convert("RGB")
+
+    image = ImageEnhance.Contrast(image).enhance(2)
+    image = ImageEnhance.Sharpness(image).enhance(2)
+
+    image = image.convert("L")
+    image = image.filter(ImageFilter.SHARPEN)
+
+    image = image.resize(
+        (image.width * 2, image.height * 2)
+    )
+
+    return image
+
+
+def extract_text_from_file(file_path):
+    """Extract text from supported PDFs and images using multiple OCR modes."""
+    path = Path(file_path)
+    extension = path.suffix.lower()
+
+    if not path.is_file():
+        raise FileNotFoundError("Document file not found.")
+
+    if extension not in SUPPORTED_FILE_TYPES:
+        raise ValueError("Unsupported document format.")
+
+    images = []
+
+    if extension == ".pdf":
+        # First try to read searchable PDF text.
+        try:
+            result = subprocess.run(
+                ["pdftotext", "-layout", str(path), "-"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=True
+            )
+            embedded_text = result.stdout.strip()
+
+            if len(embedded_text) >= 20:
+                return embedded_text
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+
+        # If the PDF is encrypted, damaged, or cannot be rendered,
+        # return empty text so the verification workflow requests review.
+        try:
+            images = convert_from_path(
+                str(path),
+                dpi=300,
+                first_page=1,
+                last_page=5
+            )
+        except Exception:
+            return ""
+    else:
+        try:
+            with Image.open(path) as image:
+                images = [image.copy()]
+        except Exception:
+            return ""
+
+    extracted_pages = []
+
+    for image in images:
+        processed_image = preprocess_image(image)
+        page_results = []
+
+        # PSM 6 reads structured text blocks.
+        # PSM 11 searches for text in less structured layouts.
+        for page_mode in (6, 11):
+            try:
+                text = pytesseract.image_to_string(
+                    processed_image,
+                    lang="eng+tam",
+                    config=f"--oem 1 --psm {page_mode}"
+                ).strip()
+
+                if text and text not in page_results:
+                    page_results.append(text)
+            except Exception:
+                continue
+
+        if page_results:
+            extracted_pages.append("\n".join(page_results))
+
+    return "\n".join(extracted_pages).strip()
+
+
+def normalize_text(value):
+    """Normalize English and Tamil text without removing Tamil characters."""
+    if not value:
+        return ""
+
+    value = unicodedata.normalize("NFKC", str(value)).lower()
+    value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
+    value = re.sub(r"\s+", " ", value)
+
+    return value.strip()
+
+
+
+
+def extract_name_field(extracted_text, registered_name=None):
+    """
+    Extract a labelled name or identify the exact registered name
+    in the top name area of an Aadhaar document.
+    """
+    text = (extracted_text or "")
+    text = text.replace("\\n", "\n").replace("\\r", "\n")
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+
+    labels = re.compile(
+        r"(?<!\w)(?:full\s+name|name|account\s+holder|holder\s+name)"
+        r"(?!\w)|பெயர்",
+        re.IGNORECASE
+    )
+
+    excluded = re.compile(
+        r"father|mother|husband|wife|guardian|nominee|"
+        r"தந்தை|கணவர்",
+        re.IGNORECASE
+    )
+
+    other_fields = re.compile(
+        r"\b(?:address|dob|date\s+of\s+birth|gender|male|female|"
+        r"account\s+number|pan|aadhaar|mobile|phone)\b|"
+        r"முகவரி",
+        re.IGNORECASE
+    )
+
+    # First, use an explicit name label when available.
+    for index, line in enumerate(lines):
+        match = labels.search(line)
+
+        if not match or excluded.search(line[:match.start()]):
+            continue
+
+        candidate = line[match.end():].strip(" :-|.\t")
+
+        if not candidate and index + 1 < len(lines):
+            candidate = lines[index + 1].strip()
+
+        candidate = re.split(
+            r"\b(?:address|dob|date\s+of\s+birth|gender|male|female|"
+            r"account\s+number|pan|aadhaar|mobile|phone)\b|முகவரி",
+            candidate,
+            maxsplit=1,
+            flags=re.IGNORECASE
+        )[0].strip(" :-|.")
+
+        if candidate and not other_fields.search(candidate):
+            return candidate
+
+    # Aadhaar often prints the person's name near the top without a label.
+    # When no registered name exists, extract a plausible name for review.
+    registered = normalize_text(registered_name) if registered_name else None
+
+    stop_section = re.compile(
+        r"\b(?:dob|date\s+of\s+birth|gender|male|female|address|"
+        r"mobile|phone|aadhaar|uidai)\b|முகவரி|பிறந்த",
+        re.IGNORECASE
+    )
+
+    excluded_lines = {
+        "government of india",
+        "unique identification authority of india",
+        "identity proof",
+        "aadhaar",
+        "aadhaar card",
+        "india",
+        "male",
+        "female",
+    }
+
+    for line in lines[:15]:
+        if stop_section.search(line):
+            break
+
+        candidate = line.strip(" :-|.\t")
+        normalized_candidate = normalize_text(candidate)
+
+        if not normalized_candidate or normalized_candidate in excluded_lines:
+            continue
+
+        # Ignore lines containing numbers or document/header punctuation.
+        if not re.fullmatch(r"[A-Za-z][A-Za-z .'-]*", candidate):
+            continue
+
+        words = normalized_candidate.split()
+
+        if not 2 <= len(words) <= 5:
+            continue
+
+        if registered:
+            if normalized_candidate == registered:
+                return candidate
+        else:
+            return candidate
+
+    return None
+
+
+def compare_extracted_name(registered_name, extracted_text):
+    """Compare the registered name with the extracted document name."""
+    extracted_name = extract_name_field(
+        extracted_text,
+        registered_name
+    )
+
+    if not extracted_name:
+        return {"status": "Manual Review", "score": 0}
+
+    registered = normalize_text(registered_name)
+    detected = normalize_text(extracted_name)
+
+    if not registered or not detected:
+        return {"status": "Manual Review", "score": 0}
+
+    if registered == detected:
+        return {"status": "Match", "score": 100}
+
+    return {"status": "Mismatch", "score": 0}
+
+
+def extract_address_field(extracted_text):
+    """Prefer the English address section; otherwise use the Tamil section."""
+    text = (extracted_text or "")
+    text = text.replace("\\n", "\n").replace("\\r", "\n")
+    lines = text.splitlines()
+
+    address_label = re.compile(
+        r"(?<!\w)address(?!\w)|முகவரி",
+        re.IGNORECASE
+    )
+
+    next_field = re.compile(
+        r"(?<!\w)(?:name|full\s+name|dob|date\s+of\s+birth|"
+        r"gender|mobile|phone|account\s+number|pan|aadhaar|"
+        r"email|occupation|signature)(?!\w)|பெயர்",
+        re.IGNORECASE
+    )
+
+    candidates = []
+
+    for index, line in enumerate(lines):
+        match = address_label.search(line)
+
+        if not match:
+            continue
+
+        is_english = bool(
+            re.search(r"(?<!\w)address(?!\w)", line, re.IGNORECASE)
+        )
+
+        parts = []
+        first_part = line[match.end():].strip(" :-|.\t")
+
+        if first_part:
+            parts.append(first_part)
+
+        for following_line in lines[index + 1:index + 9]:
+            if next_field.search(following_line):
+                break
+
+            if address_label.search(following_line):
+                break
+
+            cleaned = following_line.strip(" :-|.\t")
+
+            if cleaned:
+                parts.append(cleaned)
+
+        candidate = " ".join(parts).strip()
+
+        if len(candidate) >= 10:
+            # English address gets priority over Tamil address.
+            priority = 0 if is_english else 1
+            candidates.append((priority, candidate))
+
+    if not candidates:
+        return None
+
+    candidates.sort(key=lambda item: item[0])
+    return candidates[0][1]
+
+
+def compare_extracted_address(registered_address, extracted_text):
+    """Compare address tokens while allowing harmless formatting differences."""
+    extracted_address = extract_address_field(extracted_text)
+
+    if not extracted_address:
+        return {"status": "Manual Review", "score": 0}
+
+    # Parent/care-of details printed before an address are not
+    # part of the customer's registered street address.
+    parent_prefix = re.compile(
+        r"^\s*(?:s\s*/\s*o|c\s*/\s*o|d\s*/\s*o|w\s*/\s*o)"
+        r"\s*[:.-]?\s*[^,]+,?\s*",
+        re.IGNORECASE
+    )
+
+    registered_address = parent_prefix.sub("", str(registered_address or ""))
+    extracted_address = parent_prefix.sub("", str(extracted_address or ""))
+
+    registered = normalize_text(registered_address)
+    detected = normalize_text(extracted_address)
+
+    if not registered or not detected:
+        return {"status": "Manual Review", "score": 0}
+
+    if registered == detected:
+        return {"status": "Match", "score": 100}
+
+    # Ignore address labels and common formatting words.
+    ignored = {"c", "o", "po", "dist", "district"}
+
+    registered_tokens = {
+        word for word in registered.split()
+        if word not in ignored
+    }
+    detected_tokens = {
+        word for word in detected.split()
+        if word not in ignored
+    }
+
+    if not registered_tokens or not detected_tokens:
+        return {"status": "Manual Review", "score": 0}
+
+    # A conflicting six-digit PIN code must never be accepted.
+    registered_pin = re.search(r"\b\d{6}\b", registered)
+    detected_pin = re.search(r"\b\d{6}\b", detected)
+
+    if registered_pin and detected_pin:
+        if registered_pin.group() != detected_pin.group():
+            return {"status": "Mismatch", "score": 0}
+
+    elif registered_pin and not detected_pin:
+        return {"status": "Manual Review", "score": 0}
+
+    common = registered_tokens & detected_tokens
+
+    precision = len(common) / len(detected_tokens)
+    recall = len(common) / len(registered_tokens)
+
+    if precision + recall == 0:
+        score = 0
+    else:
+        score = round(
+            2 * precision * recall / (precision + recall) * 100
+        )
+
+    if score >= 85:
+        status = "Match"
+    elif score >= 65:
+        status = "Manual Review"
+    else:
+        status = "Mismatch"
+
+    return {"status": status, "score": score}
+
+
+def compare_text(registered_value, extracted_text):
+    """Require an exact, complete sequence of registered words in OCR text."""
+    registered = normalize_text(registered_value)
+    extracted = normalize_text(extracted_text)
+
+    if not registered or not extracted:
+        return {"status": "Manual Review", "score": 0}
+
+    registered_words = registered.split()
+    extracted_words = extracted.split()
+
+    # Match complete words in the correct order, not partial substrings.
+    matched = any(
+        extracted_words[index:index + len(registered_words)] == registered_words
+        for index in range(
+            len(extracted_words) - len(registered_words) + 1
+        )
+    )
+
+    if matched:
+        return {"status": "Match", "score": 100}
+
+    matched_words = set(registered_words) & set(extracted_words)
+    score = round(len(matched_words) / len(registered_words) * 100)
+
+    return {
+        "status": "Mismatch" if matched_words else "Manual Review",
+        "score": score
+    }
+
+
+
+def detect_document_type(extracted_text):
+    """Identify a document only when strong document-specific evidence exists."""
+    text = normalize_text(extracted_text)
+
+    if not text:
+        return None
+
+    evidence = {
+        "aadhaar": [
+            "aadhaar",
+            "uidai",
+            "unique identification authority of india",
+            "आधार",
+        ],
+        "pan": [
+            "permanent account number",
+            "income tax department",
+            "आयकर विभाग",
+        ],
+        "bank_passbook": [
+            "bank passbook",
+            "passbook",
+            "savings account",
+            "ifsc",
+            "micr",
+        ],
+    }
+
+    matches = []
+
+    for document_type, keywords in evidence.items():
+        if any(normalize_text(keyword) in text for keyword in keywords):
+            matches.append(document_type)
+
+    if len(matches) == 1:
+        return matches[0]
+
+    return None
+
+def verify_customer_document(
+    document_type,
+    registered_name,
+    registered_address,
+    extracted_text
+):
+    """Verify document type and compare registered customer details."""
+
+    detected_type = detect_document_type(extracted_text)
+
+    if detected_type is None:
+        return {
+            "overall_status": "Manual Review",
+            "document_type": {
+                "status": "Manual Review",
+                "detected": None
+            },
+            "name": {"status": "Manual Review", "score": 0},
+            "address": {
+                "status": "Not Applicable" if document_type.lower() == "pan" else "Manual Review",
+                "score": None if document_type.lower() == "pan" else 0
+            }
+        }
+
+    if detected_type != document_type.lower():
+        return {
+            "overall_status": "Mismatch",
+            "document_type": {
+                "status": "Mismatch",
+                "detected": detected_type
+            },
+            "name": {"status": "Mismatch", "score": 0},
+            "address": {
+                "status": "Not Applicable" if document_type.lower() == "pan" else "Mismatch",
+                "score": None if document_type.lower() == "pan" else 0
+            }
+        }
+
+    name_result = compare_extracted_name(
+        registered_name,
+        extracted_text
+    )
+
+    if document_type.lower() == "pan":
+        address_result = {
+            "status": "Not Applicable",
+            "score": None
+        }
+    else:
+        address_result = compare_extracted_address(
+            registered_address,
+            extracted_text
+        )
+
+    results = [name_result["status"]]
+
+    if address_result["status"] != "Not Applicable":
+        results.append(address_result["status"])
+
+    if "Mismatch" in results:
+        overall_status = "Mismatch"
+    elif "Manual Review" in results:
+        overall_status = "Manual Review"
+    else:
+        overall_status = "Match"
+
+    return {
+        "overall_status": overall_status,
+        "document_type": {
+            "status": "Match",
+            "detected": detected_type
+        },
+        "name": name_result,
+        "address": address_result
+    }

@@ -1,0 +1,78 @@
+from pathlib import Path
+
+from app.models import Customer, CustomerDocument
+from app.services.ocr_service import (
+    extract_text_from_file,
+    verify_customer_document,
+)
+
+
+UPLOAD_ROOT = Path(__file__).resolve().parents[2] / "uploads"
+
+SUPPORTED_DOCUMENTS = {
+    "aadhaar",
+    "pan",
+    "bank_passbook",
+}
+
+
+def verify_uploaded_customer_document(customer_id, document_type):
+    document_type = document_type.strip().lower()
+
+    if document_type not in SUPPORTED_DOCUMENTS:
+        raise ValueError("Unsupported customer document type.")
+
+    customer = db_customer = Customer.query.filter_by(
+        customer_id=customer_id
+    ).first()
+
+    if not db_customer:
+        raise LookupError("Customer not found.")
+
+    document = CustomerDocument.query.filter_by(
+        customer_id=customer_id,
+        document_type=document_type,
+    ).first()
+
+    if not document:
+        raise LookupError("Uploaded customer document not found.")
+
+    customer_folder = (
+        UPLOAD_ROOT / "customers" / str(customer_id)
+    ).resolve()
+
+    document_path = (
+        customer_folder / document.stored_filename
+    ).resolve()
+
+    if document_path.parent != customer_folder:
+        raise ValueError("Invalid document storage path.")
+
+    if not document_path.is_file():
+        raise FileNotFoundError("Stored customer document is missing.")
+
+    extracted_text = extract_text_from_file(document_path)
+
+    if not extracted_text:
+        return {
+            "customer_id": customer_id,
+            "document_type": document_type,
+            "overall_status": "Manual Review",
+            "message": "No readable text was detected.",
+        }
+
+    result = verify_customer_document(
+        document_type=document_type,
+        registered_name=customer.customer_name,
+        registered_address=customer.address,
+        extracted_text=extracted_text,
+    )
+
+    return {
+        "customer_id": customer_id,
+        "customer_name": customer.customer_name,
+        "document_type": document_type,
+        "overall_status": result["overall_status"],
+        "name_verification": result["name"],
+        "address_verification": result["address"],
+    }

@@ -1,0 +1,247 @@
+import re
+from datetime import date
+
+from flask import Blueprint, request, jsonify
+from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
+
+from app import db
+from app.models import Policy, Customer
+from app.auth_utils import role_required
+
+policies_bp = Blueprint("policies", __name__)
+
+ALLOWED_POLICY_TYPES = {"Vehicle", "Health", "Travel", "Life", "Home"}
+ALLOWED_STATUSES = {"Active", "Expired", "Pending", "Cancelled"}
+
+
+def policy_to_dict(policy):
+    return {
+        "policy_id": policy.policy_id,
+        "policy_number": policy.policy_number,
+        "customer_id": policy.customer_id,
+        "customer_code": policy.customer.customer_code if policy.customer else None,
+        "customer_name": policy.customer_name,
+        "policy_type": policy.policy_type,
+        "policy_details": policy.policy_details or {},
+        "coverage_amount": float(policy.coverage_amount),
+        "start_date": policy.start_date.isoformat() if policy.start_date else None,
+        "end_date": policy.end_date.isoformat() if policy.end_date else None,
+        "status": policy.status
+    }
+
+
+def generate_policy_number():
+    # Serialize number generation to prevent two requests choosing the same ID.
+    db.session.execute(text("SELECT pg_advisory_xact_lock(714202611)"))
+
+    numbers = db.session.query(Policy.policy_number).all()
+    highest = 0
+
+    for row in numbers:
+        match = re.fullmatch(r"POL-(\d+)", row[0] or "")
+        if match:
+            highest = max(highest, int(match.group(1)))
+
+    return f"POL-{highest + 1:04d}"
+
+
+def validate_policy_data(data, creating=False):
+    errors = []
+
+    if creating and not data.get("customer_id"):
+        errors.append("Select a customer.")
+
+    if creating and not data.get("policy_type"):
+        errors.append("Select a policy type.")
+
+    if creating and not data.get("coverage_amount"):
+        errors.append("Coverage amount is required.")
+
+    if creating and not data.get("start_date"):
+        errors.append("Start date is required.")
+
+    if creating and not data.get("end_date"):
+        errors.append("End date is required.")
+
+    if "policy_type" in data and data["policy_type"] not in ALLOWED_POLICY_TYPES:
+        errors.append("Policy type must be Vehicle, Health, Travel, Life, or Home.")
+
+    if "status" in data and data["status"] not in ALLOWED_STATUSES:
+        errors.append("Invalid policy status.")
+
+    if "policy_details" in data and not isinstance(data["policy_details"], dict):
+        errors.append("Policy details must be an object.")
+
+    return errors
+
+
+@policies_bp.route("/", methods=["GET"])
+@role_required("Admin", "Manager", "Adjuster")
+def get_policies():
+    policies = Policy.query.order_by(Policy.policy_id).all()
+    return jsonify([policy_to_dict(p) for p in policies]), 200
+
+
+@policies_bp.route("/<int:policy_id>", methods=["GET"])
+@role_required("Admin", "Manager", "Adjuster")
+def get_policy(policy_id):
+    policy = db.session.get(Policy, policy_id)
+
+    if not policy:
+        return jsonify({"error": "Policy not found"}), 404
+
+    return jsonify(policy_to_dict(policy)), 200
+
+
+@policies_bp.route("/", methods=["POST"])
+@role_required("Admin", "Manager")
+def create_policy():
+    data = request.get_json(silent=True) or {}
+
+    errors = validate_policy_data(data, creating=True)
+    if errors:
+        return jsonify({"error": "Validation failed", "details": errors}), 400
+
+    try:
+        customer = db.session.get(Customer, int(data["customer_id"]))
+        if not customer:
+            return jsonify({"error": "Customer not found"}), 404
+
+        coverage = float(data["coverage_amount"])
+        if coverage <= 0:
+            return jsonify({"error": "Coverage amount must be greater than zero"}), 400
+
+        start_date = date.fromisoformat(data["start_date"])
+        end_date = date.fromisoformat(data["end_date"])
+
+        if end_date < start_date:
+            return jsonify({"error": "End date cannot be before start date"}), 400
+
+        policy = Policy(
+            policy_number=generate_policy_number(),
+            customer_id=customer.customer_id,
+            customer_name=customer.customer_name,
+            policy_type=data["policy_type"],
+            policy_details=data.get("policy_details") or {},
+            coverage_amount=coverage,
+            start_date=start_date,
+            end_date=end_date,
+            status=data.get("status", "Active")
+        )
+
+        db.session.add(policy)
+        db.session.commit()
+
+        return jsonify({
+            "message": "Policy created successfully",
+            "policy": policy_to_dict(policy)
+        }), 201
+
+    except (ValueError, TypeError, KeyError):
+        db.session.rollback()
+        return jsonify({"error": "Invalid customer, coverage amount, or date format"}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Policy number or database constraint conflict"}), 409
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to create policy"}), 500
+
+
+@policies_bp.route("/<int:policy_id>", methods=["PUT"])
+@role_required("Admin", "Manager")
+def update_policy(policy_id):
+    policy = db.session.get(Policy, policy_id)
+
+    if not policy:
+        return jsonify({"error": "Policy not found"}), 404
+
+    data = request.get_json(silent=True) or {}
+    errors = validate_policy_data(data)
+
+    if errors:
+        return jsonify({"error": "Validation failed", "details": errors}), 400
+
+    try:
+        if "customer_id" in data:
+            customer = db.session.get(Customer, int(data["customer_id"]))
+            if not customer:
+                return jsonify({"error": "Customer not found"}), 404
+            policy.customer_id = customer.customer_id
+            policy.customer_name = customer.customer_name
+
+        if "policy_type" in data:
+            policy.policy_type = data["policy_type"]
+
+        if "policy_details" in data:
+            policy.policy_details = data["policy_details"]
+
+        if "coverage_amount" in data:
+            amount = float(data["coverage_amount"])
+            if amount <= 0:
+                return jsonify({"error": "Coverage amount must be greater than zero"}), 400
+            policy.coverage_amount = amount
+
+        if "start_date" in data:
+            policy.start_date = date.fromisoformat(data["start_date"])
+
+        if "end_date" in data:
+            policy.end_date = date.fromisoformat(data["end_date"])
+
+        if policy.start_date and policy.end_date and policy.end_date < policy.start_date:
+            return jsonify({"error": "End date cannot be before start date"}), 400
+
+        if "status" in data:
+            policy.status = data["status"]
+
+        db.session.commit()
+
+        return jsonify({
+            "message": "Policy updated successfully",
+            "policy": policy_to_dict(policy)
+        }), 200
+
+    except (ValueError, TypeError):
+        db.session.rollback()
+        return jsonify({"error": "Invalid amount, customer, or date format"}), 400
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"error": "Database constraint conflict"}), 409
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to update policy"}), 500
+
+
+@policies_bp.route("/<int:policy_id>", methods=["DELETE"])
+@role_required("Admin")
+def delete_policy(policy_id):
+    policy = db.session.get(Policy, policy_id)
+
+    if not policy:
+        return jsonify({"error": "Policy not found"}), 404
+
+    try:
+        related_claims = db.session.execute(
+            text("SELECT COUNT(*) FROM claims WHERE policy_id = :policy_id"),
+            {"policy_id": policy_id}
+        ).scalar()
+
+        if related_claims > 0:
+            return jsonify({
+                "error": "Policy cannot be deleted",
+                "reason": "Claims are linked to this policy",
+                "related_claims": related_claims
+            }), 409
+
+        db.session.delete(policy)
+        db.session.commit()
+
+        return jsonify({
+            "message": "Policy deleted successfully",
+            "policy_id": policy_id
+        }), 200
+
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to delete policy"}), 500

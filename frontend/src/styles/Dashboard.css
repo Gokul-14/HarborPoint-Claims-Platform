@@ -370,3 +370,247 @@
     padding: 12px 9px;
   }
 }
+
+
+/* Client statistics */
+.client-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.client-stat-card {
+  background: #191e29;
+  border: 1px solid #292f3b;
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.client-stat-card span {
+  color: #aebed1;
+  font-size: 13px;
+}
+
+.client-stat-card strong {
+  color: #48c9e9;
+  font-size: 30px;
+}
+
+.client-stat-card small {
+  color: #8998aa;
+  font-size: 11px;
+}
+
+@media (max-width: 700px) {
+  .client-stats-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+
+/* DASHBOARD LIGHT THEME */
+.dashboard {
+  background: #f4f7fb;
+  color: #263445;
+}
+
+.panel {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  box-shadow: 0 2px 8px rgba(20, 40, 60, 0.04);
+}
+
+.panel h2,
+.operation-total strong {
+  color: #18334d;
+}
+
+.panel-heading p,
+.panel-description,
+.claims-table th {
+  color: #718096;
+}
+
+.panel-count {
+  color: #087f8c;
+  background: #e5f5f5;
+}
+
+.claims-table th {
+  border-bottom-color: #e2e8f0;
+}
+
+.claims-table td {
+  color: #334155;
+  border-bottom-color: #edf1f5;
+}
+
+.claims-table tbody tr:hover {
+  background: #f1f7fa;
+}
+
+.claim-number {
+  color: #087f8c !important;
+}
+
+.claim-status {
+  background: #edf2f7;
+  color: #475569;
+}
+
+.claim-status.submitted {
+  background: #e8f1ff;
+  color: #2456a6;
+}
+
+.claim-status.under-review {
+  background: #fff4d9;
+  color: #946200;
+}
+
+.claim-status.approved {
+  background: #e1f5eb;
+  color: #187347;
+}
+
+.claim-status.rejected {
+  background: #fde8eb;
+  color: #b4233c;
+}
+
+.empty-state {
+  color: #718096 !important;
+}
+
+.operation-total {
+  border-bottom-color: #e5eaf0;
+}
+
+.operation-symbol {
+  background: #e5f5f5;
+  color: #087f8c;
+}
+
+.monitoring-note {
+  background: #f1f7fa;
+  border-color: #dce8ee;
+}
+
+.monitoring-note strong {
+  color: #087f8c;
+}
+
+.monitoring-note p {
+  color: #64748b;
+}
+
+
+/* SHOW CUSTOM IMAGE BEHIND DASHBOARD */
+.dashboard {
+    background: transparent !important;
+}
+
+
+
+/* ADMIN CLIENT CUSTOMER LINKING */
+.client-link-panel {
+  margin-bottom: 24px;
+  padding: 24px;
+  border-radius: 14px;
+}
+
+.client-link-controls {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr) auto;
+  gap: 16px;
+  align-items: end;
+  margin-top: 20px;
+}
+
+.client-link-controls label {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  color: inherit;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.client-link-controls select {
+  width: 100%;
+  min-width: 0;
+  min-height: 42px;
+  padding: 9px 12px;
+  border: 1px solid #64748b;
+  border-radius: 8px;
+  background: #172536;
+  color: #ffffff;
+  font: inherit;
+}
+
+.client-link-controls select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.client-link-button {
+  min-height: 42px;
+  padding: 9px 18px;
+  border: 0;
+  border-radius: 8px;
+  background: #087f8c;
+  color: #ffffff;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.client-link-button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.client-link-current,
+.client-link-help {
+  margin: 14px 0 0;
+  color: #aab8c8;
+  font-size: 13px;
+}
+
+.client-link-success {
+  margin: 12px 0 0;
+  color: #22c55e;
+  font-weight: 600;
+}
+
+.client-link-error {
+  margin: 12px 0 0;
+  color: #ef4444;
+  font-weight: 600;
+}
+
+.app-theme-root[data-theme="light"] .client-link-controls select {
+  background: #ffffff;
+  color: #263445;
+  border-color: #cbd5e1;
+}
+
+.app-theme-root[data-theme="light"] .client-link-current,
+.app-theme-root[data-theme="light"] .client-link-help {
+  color: #64748b;
+}
+
+@media (max-width: 900px) {
+  .client-link-controls {
+    grid-template-columns: 1fr;
+  }
+
+  .client-link-button {
+    width: 100%;
+  }
+}

@@ -1,0 +1,424 @@
+import { useCallback, useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
+import { getMyClientPortal } from "../services/clientsService";
+
+function ClientDashboard({ theme, onToggleTheme }) {
+  const navigate = useNavigate();
+  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+  const isDark = theme === "dark";
+
+  const [portal, setPortal] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const colors = {
+    page: isDark ? "#10151f" : "#f1f5f9",
+    text: isDark ? "#e5e7eb" : "#0f172a",
+    card: isDark ? "#191e29" : "#ffffff",
+    subtitle: isDark ? "#aebed1" : "#64748b",
+    border: isDark ? "#303b4d" : "#e2e8f0",
+    notice: isDark ? "#173653" : "#e0f2fe",
+    noticeText: isDark ? "#a8d8ff" : "#075985",
+    tableHead: isDark ? "#222c3b" : "#f8fafc",
+    success: isDark ? "#14532d" : "#dcfce7",
+    successText: isDark ? "#bbf7d0" : "#166534",
+    warning: isDark ? "#713f12" : "#fef3c7",
+    warningText: isDark ? "#fde68a" : "#92400e",
+  };
+
+  const loadPortal = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await getMyClientPortal();
+      setPortal(response.data);
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+        "Unable to load your insurance information. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPortal();
+  }, [loadPortal]);
+
+  const logout = () => {
+    sessionStorage.removeItem("access_token");
+    sessionStorage.removeItem("user");
+    navigate("/login", { replace: true });
+  };
+
+  const money = (value) =>
+    new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 2,
+    }).format(Number(value || 0));
+
+  const date = (value) => {
+    if (!value) return "—";
+    return new Date(`${value}T00:00:00`).toLocaleDateString("en-IN");
+  };
+
+  const statusStyle = (status) => {
+    const normalized = String(status || "").toLowerCase();
+    const positive = ["active", "approved", "completed", "paid"];
+    const negative = ["rejected", "cancelled", "expired"];
+
+    if (positive.includes(normalized)) {
+      return { background: colors.success, color: colors.successText };
+    }
+
+    if (negative.includes(normalized)) {
+      return {
+        background: isDark ? "#7f1d1d" : "#fee2e2",
+        color: isDark ? "#fecaca" : "#991b1b",
+      };
+    }
+
+    return { background: colors.warning, color: colors.warningText };
+  };
+
+  const cardStyle = {
+    ...styles.card,
+    background: colors.card,
+    border: `1px solid ${colors.border}`,
+  };
+
+  const policies = portal?.policies || [];
+
+  return (
+    <div style={{ ...styles.page, background: colors.page, color: colors.text }}>
+      <header style={styles.header}>
+        <div>
+          <h1 style={styles.title}>HarborPoint Client Portal</h1>
+          <p style={{ ...styles.subtitle, color: colors.subtitle }}>
+            Welcome, {user.username || "Client"}
+          </p>
+        </div>
+
+        <div style={styles.headerActions}>
+          <button onClick={onToggleTheme} style={styles.themeToggle}>
+            {isDark ? "☀ Light" : "☾ Dark"}
+          </button>
+          <button onClick={loadPortal} style={styles.refresh}>
+            Refresh
+          </button>
+          <button onClick={logout} style={styles.logout}>
+            Logout
+          </button>
+        </div>
+      </header>
+
+      <h2 style={styles.heading}>My Insurance Overview</h2>
+
+      {loading && (
+        <section style={cardStyle}>
+          <p>Loading your insurance information...</p>
+        </section>
+      )}
+
+      {!loading && error && (
+        <section style={cardStyle}>
+          <p style={{ color: "#dc2626" }}>{error}</p>
+          <button onClick={loadPortal} style={styles.refresh}>
+            Try Again
+          </button>
+        </section>
+      )}
+
+      {!loading && !error && portal && (
+        <>
+          {!portal.linked ? (
+            <section
+              style={{
+                ...styles.notice,
+                background: colors.notice,
+                color: colors.noticeText,
+              }}
+            >
+              <h3>Customer account linking pending</h3>
+              <p>
+                Your login is active, but it has not yet been connected to an
+                insurance customer record. Please contact the company
+                administrator to complete the link.
+              </p>
+            </section>
+          ) : (
+            <>
+              <section style={cardStyle}>
+                <h3 style={styles.sectionTitle}>My Customer Information</h3>
+                <div style={styles.customerGrid}>
+                  <Info label="Customer Name" value={portal.customer?.customer_name} />
+                  <Info label="Customer Code" value={portal.customer?.customer_code} />
+                  <Info label="Email" value={portal.customer?.email} />
+                  <Info label="Phone" value={portal.customer?.phone} />
+                  <Info label="Address" value={portal.customer?.address} />
+                </div>
+              </section>
+
+              <div style={styles.summaryGrid}>
+                <SummaryCard
+                  title="My Policies"
+                  value={portal.total_policies}
+                  colors={colors}
+                  cardStyle={cardStyle}
+                />
+                <SummaryCard
+                  title="My Claims"
+                  value={portal.total_claims}
+                  colors={colors}
+                  cardStyle={cardStyle}
+                />
+                <SummaryCard
+                  title="Active Policies"
+                  value={policies.filter(
+                    (p) => String(p.status).toLowerCase() === "active"
+                  ).length}
+                  colors={colors}
+                  cardStyle={cardStyle}
+                />
+              </div>
+
+              <section style={cardStyle}>
+                <h3 style={styles.sectionTitle}>My Insurance Policies</h3>
+
+                {policies.length === 0 ? (
+                  <p style={{ color: colors.subtitle }}>
+                    No policies are currently linked to your customer account.
+                  </p>
+                ) : (
+                  <div style={styles.policyGrid}>
+                    {policies.map((policy) => (
+                      <article
+                        key={policy.policy_id}
+                        style={{
+                          ...styles.policyCard,
+                          border: `1px solid ${colors.border}`,
+                        }}
+                      >
+                        <div style={styles.policyHeader}>
+                          <div>
+                            <h4>{policy.policy_name}</h4>
+                            <p style={{ color: colors.subtitle }}>
+                              {policy.policy_number}
+                            </p>
+                          </div>
+                          <span style={{ ...styles.status, ...statusStyle(policy.status) }}>
+                            {policy.status || "Unknown"}
+                          </span>
+                        </div>
+
+                        <div style={styles.detailGrid}>
+                          <Info label="Policy Type" value={policy.policy_type} />
+                          <Info label="Coverage Amount" value={money(policy.coverage_amount)} />
+                          <Info label="Start Date" value={date(policy.start_date)} />
+                          <Info label="End Date" value={date(policy.end_date)} />
+                        </div>
+
+                        {policy.policy_details &&
+                          Object.keys(policy.policy_details).length > 0 && (
+                            <details style={styles.details}>
+                              <summary>View Policy Details</summary>
+                              <pre style={styles.pre}>
+                                {JSON.stringify(policy.policy_details, null, 2)}
+                              </pre>
+                            </details>
+                          )}
+
+                        <h4 style={styles.claimHeading}>Claims under this policy</h4>
+
+                        {!policy.claims?.length ? (
+                          <p style={{ color: colors.subtitle }}>
+                            No claims submitted under this policy.
+                          </p>
+                        ) : (
+                          <div style={styles.tableWrap}>
+                            <table style={styles.table}>
+                              <thead>
+                                <tr style={{ background: colors.tableHead }}>
+                                  <th>Claim Number</th>
+                                  <th>Incident Date</th>
+                                  <th>Claim Amount</th>
+                                  <th>Status</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {policy.claims.map((claim) => (
+                                  <tr key={claim.claim_id}>
+                                    <td>{claim.claim_number}</td>
+                                    <td>{date(claim.incident_date)}</td>
+                                    <td>{money(claim.claim_amount)}</td>
+                                    <td>
+                                      <span style={{
+                                        ...styles.status,
+                                        ...statusStyle(claim.status),
+                                      }}>
+                                        {claim.status || "Unknown"}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </section>
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+function Info({ label, value }) {
+  return (
+    <div style={styles.info}>
+      <small style={styles.infoLabel}>{label}</small>
+      <div style={styles.infoValue}>{value || "—"}</div>
+    </div>
+  );
+}
+
+function SummaryCard({ title, value, colors, cardStyle }) {
+  return (
+    <section style={cardStyle}>
+      <p style={{ color: colors.subtitle, margin: 0 }}>{title}</p>
+      <h2 style={{ marginBottom: 0 }}>{value ?? 0}</h2>
+    </section>
+  );
+}
+
+const styles = {
+  page: {
+    minHeight: "100vh",
+    padding: "35px",
+    boxSizing: "border-box",
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "15px",
+    flexWrap: "wrap",
+  },
+  headerActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+    flexWrap: "wrap",
+  },
+  title: { marginBottom: "5px" },
+  subtitle: { marginTop: 0 },
+  heading: { marginTop: "35px" },
+  sectionTitle: { marginTop: 0 },
+  card: {
+    padding: "22px",
+    borderRadius: "12px",
+    marginTop: "18px",
+    boxShadow: "0 3px 12px rgba(0,0,0,0.05)",
+  },
+  summaryGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
+    gap: "16px",
+    marginTop: "18px",
+  },
+  customerGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
+    gap: "18px",
+  },
+  policyGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))",
+    gap: "18px",
+  },
+  policyCard: {
+    borderRadius: "10px",
+    padding: "18px",
+    minWidth: 0,
+  },
+  policyHeader: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "flex-start",
+    gap: "12px",
+    flexWrap: "wrap",
+  },
+  detailGrid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))",
+    gap: "14px",
+    marginTop: "18px",
+  },
+  info: { minWidth: 0, overflowWrap: "anywhere" },
+  infoLabel: {
+    display: "block",
+    color: "#94a3b8",
+    marginBottom: "5px",
+  },
+  infoValue: { fontWeight: 600 },
+  status: {
+    display: "inline-block",
+    padding: "5px 10px",
+    borderRadius: "20px",
+    fontSize: "12px",
+    fontWeight: 700,
+    whiteSpace: "nowrap",
+  },
+  claimHeading: { marginTop: "24px" },
+  tableWrap: { width: "100%", overflowX: "auto" },
+  table: {
+    width: "100%",
+    borderCollapse: "collapse",
+    textAlign: "left",
+  },
+  details: { marginTop: "16px" },
+  pre: {
+    whiteSpace: "pre-wrap",
+    overflowWrap: "anywhere",
+    fontSize: "12px",
+  },
+  notice: {
+    marginTop: "20px",
+    padding: "20px",
+    borderRadius: "10px",
+  },
+  themeToggle: {
+    padding: "11px 16px",
+    background: "#087fae",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+  refresh: {
+    padding: "11px 16px",
+    background: "#0f766e",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+  logout: {
+    padding: "11px 20px",
+    background: "#dc2626",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+};
+
+export default ClientDashboard;

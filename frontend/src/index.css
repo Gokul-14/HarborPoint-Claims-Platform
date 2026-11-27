@@ -69,3 +69,30 @@ h3,
 p {
   margin-top: 0;
 }
+
+
+
+/* GLOBAL LIGHT THEME */
+:root {
+  font-family: Arial, Helvetica, sans-serif;
+  color: #263445;
+  background: #f4f7fb;
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  background: #f4f7fb;
+  color: #263445;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+}

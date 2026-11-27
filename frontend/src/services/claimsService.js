@@ -17,3 +17,15 @@ export const updateClaim = (id, data) =>
 // DELETE: Delete a claim
 export const deleteClaim = (id) =>
   api.delete(`/claims/${id}`);
+
+export const assignClaim = (id) => api.post(`/claims/${id}/done`);
+
+export const getClaimAttachment = (claimId, attachmentId) =>
+  api.get(`/claims/${claimId}/attachments/${attachmentId}`, {
+    responseType: "blob",
+  });
+
+
+ // CLIENT: Submit an online claim with evidence files
+export const submitClientClaim = (data) =>
+  api.post("/claims/client", data);

@@ -1,0 +1,210 @@
+from pathlib import Path
+import re
+import sys
+
+PROJECT_ROOT = Path.cwd()
+POLICIES_FILE = PROJECT_ROOT / "frontend/src/pages/Policies.jsx"
+
+if not POLICIES_FILE.is_file():
+    print("ERROR: Run this script from the HarborPoint_Claims_Platform project root.")
+    print(f"Expected file: {POLICIES_FILE}")
+    sys.exit(1)
+
+source = POLICIES_FILE.read_text(encoding="utf-8")
+updated = source
+
+# 1. Add the PAN extraction API to the existing OCR service import.
+old_import = '''import {
+  verifySelectedCustomerDocument,
+  verifyNewCustomerDocument,
+  extractNewCustomerAadhaar,
+} from "../services/ocrService";'''
+new_import = '''import {
+  verifySelectedCustomerDocument,
+  verifyNewCustomerDocument,
+  extractNewCustomerAadhaar,
+  extractNewCustomerPan,
+} from "../services/ocrService";'''
+
+if "extractNewCustomerPan" not in updated:
+    if old_import not in updated:
+        print("ERROR: Could not find the expected OCR service import block.")
+        print("No files were changed.")
+        sys.exit(2)
+    updated = updated.replace(old_import, new_import, 1)
+
+# 2. Replace only the new-customer document verification handler.
+start_marker = "  const handleVerifyNewCustomerDocument = async (documentType, selectedFile) => {"
+end_marker = "\n\n  const filteredPolicies = policies.filter"
+
+start = updated.find(start_marker)
+if start == -1:
+    print("ERROR: Could not find handleVerifyNewCustomerDocument().")
+    print("No files were changed.")
+    sys.exit(3)
+
+end = updated.find(end_marker, start)
+if end == -1:
+    print("ERROR: Could not find the end of handleVerifyNewCustomerDocument().")
+    print("No files were changed.")
+    sys.exit(4)
+
+new_handler = '''  const handleVerifyNewCustomerDocument = async (documentType, selectedFile) => {
+    if (!selectedFile) return;
+
+    // Aadhaar verification still requires the customer details first.
+    // PAN can be uploaded before the customer name is entered because
+    // its printed name is extracted in the first step below.
+    if (
+      documentType !== "pan" &&
+      !newCustomer.customer_name.trim()
+    ) {
+      setOcrResults((old) => ({ ...old, [documentType]: null }));
+      setOcrErrors((old) => ({
+        ...old,
+        [documentType]: "Enter the customer name before uploading documents.",
+      }));
+      return;
+    }
+
+    if (
+      documentType !== "pan" &&
+      !newCustomer.address.trim()
+    ) {
+      setOcrResults((old) => ({ ...old, [documentType]: null }));
+      setOcrErrors((old) => ({
+        ...old,
+        [documentType]: "Enter the customer address before uploading this document.",
+      }));
+      return;
+    }
+
+    const requestId =
+      (ocrRequestIds.current[documentType] || 0) + 1;
+
+    ocrRequestIds.current[documentType] = requestId;
+
+    setOcrLoading((old) => ({
+      ...old,
+      [documentType]: true,
+    }));
+
+    setOcrErrors((old) => ({
+      ...old,
+      [documentType]: "",
+    }));
+
+    setOcrResults((old) => ({
+      ...old,
+      [documentType]: null,
+    }));
+
+    try {
+      let customerName = newCustomer.customer_name.trim();
+
+      // PAN: extract the printed holder name before verification.
+      if (documentType === "pan") {
+        const panResponse = await extractNewCustomerPan(selectedFile);
+
+        if (ocrRequestIds.current.pan !== requestId) return;
+
+        const panResult = panResponse?.data?.verification;
+        const extractedPanName = String(
+          panResult?.extracted_name || ""
+        ).trim();
+
+        if (
+          panResult?.overall_status !== "Extracted" ||
+          !extractedPanName
+        ) {
+          const manualReviewResult = panResult || {
+            document_type: "pan",
+            overall_status: "Manual Review",
+            message: "PAN name could not be extracted. Please review the document manually.",
+          };
+
+          setOcrResults((old) => ({
+            ...old,
+            pan: manualReviewResult,
+          }));
+
+          setOcrErrors((old) => ({
+            ...old,
+            pan: manualReviewResult.message ||
+              "PAN name extraction failed. Manual review required.",
+          }));
+
+          return;
+        }
+
+        // Autofill only when the user has not already entered a name.
+        // If a name was entered manually, retain it so verification can
+        // detect a genuine mismatch instead of replacing the user value.
+        if (!customerName) {
+          customerName = extractedPanName;
+
+          setNewCustomer((old) => ({
+            ...old,
+            customer_name: extractedPanName,
+          }));
+        }
+      }
+
+      // Verify the selected PAN/Aadhaar document against customer details.
+      const response = await verifyNewCustomerDocument(
+        customerName,
+        newCustomer.address,
+        documentType,
+        selectedFile
+      );
+
+      if (ocrRequestIds.current[documentType] === requestId) {
+        setOcrResults((old) => ({
+          ...old,
+          [documentType]: response.data.verification,
+        }));
+
+        setOcrErrors((old) => ({
+          ...old,
+          [documentType]: "",
+        }));
+      }
+    } catch (err) {
+      if (ocrRequestIds.current[documentType] === requestId) {
+        setOcrResults((old) => ({
+          ...old,
+          [documentType]: null,
+        }));
+
+        setOcrErrors((old) => ({
+          ...old,
+          [documentType]:
+            err.response?.data?.error ||
+            "Document verification failed. Please try again.",
+        }));
+      }
+    } finally {
+      if (ocrRequestIds.current[documentType] === requestId) {
+        setOcrLoading((old) => ({
+          ...old,
+          [documentType]: false,
+        }));
+      }
+    }
+  };'''
+
+updated = updated[:start] + new_handler + updated[end:]
+
+if updated == source:
+    print("No changes were necessary; PAN extraction may already be integrated.")
+    sys.exit(0)
+
+# Make a one-time backup before changing the source file.
+backup = POLICIES_FILE.with_suffix(POLICIES_FILE.suffix + ".before_pan_autofill.bak")
+if not backup.exists():
+    backup.write_text(source, encoding="utf-8")
+
+POLICIES_FILE.write_text(updated, encoding="utf-8")
+print("Updated successfully:", POLICIES_FILE)
+print("Backup saved at:", backup)
+print("Changes: added extractNewCustomerPan import and replaced the PAN/Aadhaar new-customer verification handler.")

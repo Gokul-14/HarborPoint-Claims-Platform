@@ -1,4 +1,3 @@
-
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import api from "../services/api";
@@ -6,6 +5,7 @@ import api from "../services/api";
 function Login() {
   const navigate = useNavigate();
 
+  const [loginType, setLoginType] = useState("Company");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
@@ -13,7 +13,6 @@ function Login() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
-
     setError("");
     setLoading(true);
 
@@ -23,18 +22,32 @@ function Login() {
         password,
       });
 
-      sessionStorage.setItem(
-        "access_token",
-        response.data.access_token
+      const user = response.data.user;
+
+      const allowedRoles = {
+        Company: ["Admin"],
+        Client: ["Client"],
+        Adjuster: ["Adjuster"],
+        Payment: ["Payment"],
+        Claims: ["Claims"],
+      };
+
+      if (!allowedRoles[loginType]?.includes(user.role)) {
+        setError(`This account is not authorized for ${loginType} Login.`);
+        return;
+      }
+
+      sessionStorage.setItem("access_token", response.data.access_token);
+      sessionStorage.setItem("user", JSON.stringify(user));
+
+      navigate(
+        loginType === "Claims"
+          ? "/claims"
+          : user.role === "Client"
+            ? "/client"
+            : "/",
+        { replace: true }
       );
-
-      sessionStorage.setItem(
-        "user",
-        JSON.stringify(response.data.user)
-      );
-
-      navigate("/", { replace: true });
-
     } catch (err) {
       setError(
         err.response?.data?.error ||
@@ -46,114 +59,87 @@ function Login() {
   };
 
   return (
-    <div style={styles.container}>
-      <form onSubmit={handleLogin} style={styles.card}>
-        <h1 style={styles.title}>HarborPoint</h1>
+    <div className="login-page">
+      <form className="login-card" onSubmit={handleLogin}>
+        <div className="login-brand">
+          <h1>
+            Harbor<span>Point</span>
+          </h1>
+          <p>Claims Operations Hub</p>
+        </div>
 
-        <p style={styles.subtitle}>
-          Claims Operations Hub
+        <div className="login-accent-line" />
+
+        <h2>Sign In</h2>
+        <p className="login-description">
+          Welcome back. Sign in to your account.
         </p>
 
-        <h2 style={styles.heading}>Sign In</h2>
+        <label className="login-section-label">Select Account Type</label>
 
-        {error && (
-          <p style={styles.error}>{error}</p>
-        )}
+        <div className="login-role-grid">
+          {["Company", "Client", "Adjuster", "Payment", "Claims"].map((type) => (
+            <button
+              key={type}
+              type="button"
+              className={`login-role-button ${
+                loginType === type ? "active" : ""
+              }`}
+              onClick={() => {
+                setLoginType(type);
+                setError("");
+              }}
+            >
+              {type} Login
+            </button>
+          ))}
+        </div>
 
-        <label style={styles.label}>Username</label>
+        {error && <div className="login-error">{error}</div>}
 
+        <label className="login-section-label" htmlFor="login-username">
+          Username
+        </label>
         <input
+          id="login-username"
+          className="login-input"
           type="text"
           value={username}
           onChange={(e) => setUsername(e.target.value)}
-          placeholder="Enter username"
+          placeholder="Enter your username"
+          autoComplete="username"
           required
-          style={styles.input}
         />
 
-        <label style={styles.label}>Password</label>
-
+        <label className="login-section-label" htmlFor="login-password">
+          Password
+        </label>
         <input
+          id="login-password"
+          className="login-input"
           type="password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
-          placeholder="Enter password"
+          placeholder="Enter your password"
+          autoComplete="current-password"
           required
-          style={styles.input}
         />
 
         <button
           type="submit"
+          className="login-submit"
           disabled={loading}
-          style={styles.button}
         >
-          {loading ? "Signing in..." : "Sign In"}
+          {loading ? "Signing in..." : `Sign In as ${loginType}`}
         </button>
+
+        <div className="login-footer">
+          <span>SECURE ACCESS</span>
+          <span>HarborPoint Insurance</span>
+        </div>
       </form>
     </div>
   );
 }
-
-const styles = {
-  container: {
-    minHeight: "100vh",
-    display: "flex",
-    alignItems: "center",
-    justifyContent: "center",
-    background: "#0f172a",
-    padding: "20px",
-  },
-  card: {
-    width: "100%",
-    maxWidth: "400px",
-    padding: "35px",
-    borderRadius: "12px",
-    background: "#1e293b",
-    color: "#ffffff",
-    boxShadow: "0 10px 30px rgba(0,0,0,0.3)",
-  },
-  title: {
-    textAlign: "center",
-    marginBottom: "5px",
-    color: "#38bdf8",
-  },
-  subtitle: {
-    textAlign: "center",
-    color: "#94a3b8",
-    marginBottom: "30px",
-  },
-  heading: {
-    marginBottom: "20px",
-  },
-  label: {
-    display: "block",
-    marginBottom: "8px",
-    color: "#cbd5e1",
-  },
-  input: {
-    width: "100%",
-    padding: "12px",
-    marginBottom: "20px",
-    boxSizing: "border-box",
-    borderRadius: "6px",
-    border: "1px solid #475569",
-    background: "#0f172a",
-    color: "#ffffff",
-  },
-  button: {
-    width: "100%",
-    padding: "13px",
-    border: "none",
-    borderRadius: "6px",
-    background: "#0284c7",
-    color: "#ffffff",
-    fontWeight: "bold",
-    cursor: "pointer",
-  },
-  error: {
-    color: "#f87171",
-    marginBottom: "15px",
-  },
-};
 
 export default Login;

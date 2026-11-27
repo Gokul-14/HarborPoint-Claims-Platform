@@ -1,0 +1,591 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { NavLink, Route, Routes, useLocation, useNavigate, useParams } from "react-router-dom";
+import { getMyClientPortal } from "../services/clientsService";
+import "../styles/ClientDashboard.css";
+
+const insuranceOptions = [
+  {
+    type: "Health Insurance",
+    icon: "✚",
+    description: "Medical expenses, hospitalisation and healthcare protection.",
+    coverage: "Individual and family health protection",
+  },
+  {
+    type: "Vehicle Insurance",
+    icon: "🚗",
+    description: "Protection for cars, bikes and other registered vehicles.",
+    coverage: "Accident, damage and eligible third-party protection",
+  },
+  {
+    type: "Life Insurance",
+    icon: "♡",
+    description: "Financial protection for your family and beneficiaries.",
+    coverage: "Life cover and financial security",
+  },
+  {
+    type: "Home Insurance",
+    icon: "⌂",
+    description: "Protection for your home and eligible household assets.",
+    coverage: "Property and household protection",
+  },
+  {
+    type: "Travel Insurance",
+    icon: "✈",
+    description: "Cover for eligible travel-related emergencies and losses.",
+    coverage: "Domestic and international travel protection",
+  },
+];
+
+function ClientDashboard({ theme, onToggleTheme }) {
+  const navigate = useNavigate();
+  const location = useLocation();
+  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+  const isDark = theme === "dark";
+
+  const [portal, setPortal] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [sidebarOpen, setSidebarOpen] = useState(false);
+
+  const loadPortal = useCallback(async () => {
+    setLoading(true);
+    setError("");
+
+    try {
+      const response = await getMyClientPortal();
+      setPortal(response.data);
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+        "Unable to load your insurance information. Please try again."
+      );
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadPortal();
+  }, [loadPortal]);
+
+  useEffect(() => {
+    setSidebarOpen(false);
+  }, [location.pathname]);
+
+  const logout = () => {
+    sessionStorage.removeItem("access_token");
+    sessionStorage.removeItem("user");
+    navigate("/login", { replace: true });
+  };
+
+  const policies = portal?.policies || [];
+  const claims = useMemo(
+    () => policies.flatMap((policy) =>
+      (policy.claims || []).map((claim) => ({
+        ...claim,
+        policy_id: policy.policy_id,
+        policy_number: policy.policy_number,
+        policy_name: policy.policy_name,
+      }))
+    ),
+    [policies]
+  );
+
+  const money = (value) =>
+    new Intl.NumberFormat("en-IN", {
+      style: "currency",
+      currency: "INR",
+      maximumFractionDigits: 2,
+    }).format(Number(value || 0));
+
+  const date = (value) => {
+    if (!value) return "—";
+    const parsed = new Date(value);
+    return Number.isNaN(parsed.getTime())
+      ? value
+      : parsed.toLocaleDateString("en-IN");
+  };
+
+  const statusClass = (status) => {
+    const value = String(status || "").toLowerCase();
+    if (["active", "approved", "completed", "paid"].includes(value)) return "success";
+    if (["rejected", "cancelled", "expired"].includes(value)) return "danger";
+    return "pending";
+  };
+
+  const pageTitle = () => {
+    if (location.pathname.includes("/profile")) return "My Profile";
+    if (location.pathname.includes("/policies/")) return "Policy Details";
+    if (location.pathname.includes("/policies")) return "My Policies";
+    if (location.pathname.includes("/claims/")) return "Claim Details";
+    if (location.pathname.includes("/claims")) return "My Claims";
+    if (location.pathname.includes("/apply")) return "Apply for Insurance";
+    return "Dashboard";
+  };
+
+  return (
+    <div className={`client-shell ${isDark ? "client-dark" : "client-light"}`}>
+      <aside className={`client-sidebar ${sidebarOpen ? "sidebar-open" : ""}`}>
+        <div className="client-brand">
+          <div className="client-brand-logo">H</div>
+          <div>
+            <strong>HarborPoint</strong>
+            <span>CLIENT PORTAL</span>
+          </div>
+        </div>
+
+        <div className="client-menu-label">MAIN MENU</div>
+        <nav className="client-nav">
+          <NavLink to="/client" end className={({ isActive }) => isActive ? "client-nav-link active" : "client-nav-link"}>
+            <span>▦</span> Dashboard
+          </NavLink>
+          <NavLink to="/client/profile" className={({ isActive }) => isActive ? "client-nav-link active" : "client-nav-link"}>
+            <span>♙</span> My Profile
+          </NavLink>
+          <NavLink to="/client/policies" className={({ isActive }) => isActive ? "client-nav-link active" : "client-nav-link"}>
+            <span>▤</span> My Policies
+          </NavLink>
+          <NavLink to="/client/claims" className={({ isActive }) => isActive ? "client-nav-link active" : "client-nav-link"}>
+            <span>▣</span> My Claims
+          </NavLink>
+          <NavLink to="/client/apply" className={({ isActive }) => isActive ? "client-nav-link active" : "client-nav-link"}>
+            <span>＋</span> Apply for Insurance
+          </NavLink>
+        </nav>
+
+        <div className="client-sidebar-bottom">
+          <button className="client-nav-link" onClick={onToggleTheme}>
+            <span>{isDark ? "☀" : "☾"}</span>
+            {isDark ? "Light Theme" : "Dark Theme"}
+          </button>
+          <button className="client-nav-link client-logout" onClick={logout}>
+            <span>⇥</span> Logout
+          </button>
+        </div>
+      </aside>
+
+      {sidebarOpen && (
+        <button
+          className="client-sidebar-overlay"
+          aria-label="Close navigation"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+
+      <main className="client-main">
+        <header className="client-topbar">
+          <div className="client-topbar-left">
+            <button
+              className="client-menu-toggle"
+              onClick={() => setSidebarOpen(!sidebarOpen)}
+              aria-label="Toggle navigation"
+            >
+              ☰
+            </button>
+            <div>
+              <h1>{pageTitle()}</h1>
+              <p>Welcome back, {user.username || "Client"}</p>
+            </div>
+          </div>
+          <div className="client-topbar-actions">
+            <button className="client-refresh" onClick={loadPortal}>↻ Refresh</button>
+            <div className="client-avatar">
+              {(user.username || "C").charAt(0).toUpperCase()}
+            </div>
+          </div>
+        </header>
+
+        <div className="client-content">
+          {loading && <div className="client-panel">Loading your insurance information...</div>}
+
+          {!loading && error && (
+            <div className="client-panel client-error">
+              <h3>Unable to load your portal</h3>
+              <p>{error}</p>
+              <button className="client-primary-button" onClick={loadPortal}>Try Again</button>
+            </div>
+          )}
+
+          {!loading && !error && portal && (
+            !portal.linked ? (
+              <div className="client-panel client-notice">
+                <h2>Customer account linking pending</h2>
+                <p>
+                  Your login is active, but it has not yet been connected to an
+                  insurance customer record. Please contact the company
+                  administrator to complete the link.
+                </p>
+              </div>
+            ) : (
+              <Routes>
+                <Route
+                  path="/"
+                  element={
+                    <DashboardPage
+                      portal={portal}
+                      policies={policies}
+                      claims={claims}
+                      money={money}
+                      date={date}
+                      statusClass={statusClass}
+                    />
+                  }
+                />
+                <Route path="/profile" element={<ProfilePage customer={portal.customer} />} />
+                <Route
+                  path="/policies"
+                  element={<PoliciesPage policies={policies} money={money} date={date} statusClass={statusClass} />}
+                />
+                <Route
+                  path="/policies/:policyId"
+                  element={<PolicyDetailsPage policies={policies} money={money} date={date} statusClass={statusClass} />}
+                />
+                <Route
+                  path="/claims"
+                  element={<ClaimsPage claims={claims} money={money} date={date} statusClass={statusClass} />}
+                />
+                <Route
+                  path="/claims/:claimId"
+                  element={<ClaimDetailsPage claims={claims} money={money} date={date} statusClass={statusClass} />}
+                />
+                <Route path="/apply" element={<ApplyPage />} />
+                <Route path="*" element={<DashboardPage portal={portal} policies={policies} claims={claims} money={money} date={date} statusClass={statusClass} />} />
+              </Routes>
+            )
+          )}
+        </div>
+      </main>
+    </div>
+  );
+}
+
+function DashboardPage({ portal, policies, claims, money, date, statusClass }) {
+  const navigate = useNavigate();
+  const activePolicies = policies.filter((p) => String(p.status).toLowerCase() === "active").length;
+
+  return (
+    <>
+      <div className="client-welcome-banner">
+        <div>
+          <span className="client-eyebrow">HARBORPOINT INSURANCE</span>
+          <h2>Your insurance, all in one place.</h2>
+          <p>View your policies, track claims and explore insurance options.</p>
+        </div>
+        <button onClick={() => navigate("/client/apply")}>Explore Insurance →</button>
+      </div>
+
+      <div className="client-stat-grid">
+        <StatCard label="Total Policies" value={portal.total_policies || 0} icon="▤" />
+        <StatCard label="Total Claims" value={portal.total_claims || 0} icon="▣" />
+        <StatCard label="Active Policies" value={activePolicies} icon="✓" />
+      </div>
+
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div>
+            <h2>My Customer Information</h2>
+            <p>Your registered customer details</p>
+          </div>
+          <button className="client-text-button" onClick={() => navigate("/client/profile")}>View Profile →</button>
+        </div>
+        <div className="client-info-grid">
+          <Info label="Customer Name" value={portal.customer?.customer_name} />
+          <Info label="Customer Code" value={portal.customer?.customer_code} />
+          <Info label="Email Address" value={portal.customer?.email} />
+          <Info label="Phone Number" value={portal.customer?.phone} />
+        </div>
+      </section>
+
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div>
+            <h2>Recent Policies</h2>
+            <p>Your latest insurance policies</p>
+          </div>
+          <button className="client-text-button" onClick={() => navigate("/client/policies")}>View All →</button>
+        </div>
+        {policies.length === 0 ? (
+          <EmptyState message="No policies are currently linked to your account." />
+        ) : (
+          <div className="client-table-wrap">
+            <table className="client-table">
+              <thead><tr><th>Policy Number</th><th>Policy Name</th><th>Type</th><th>Coverage</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {policies.slice(0, 5).map((p) => (
+                  <tr key={p.policy_id}>
+                    <td>{p.policy_number || `POL-${p.policy_id}`}</td>
+                    <td>{p.policy_name}</td>
+                    <td>{p.policy_type}</td>
+                    <td>{money(p.coverage_amount)}</td>
+                    <td><Status value={p.status} statusClass={statusClass} /></td>
+                    <td><button className="client-small-button" onClick={() => navigate(`/client/policies/${p.policy_id}`)}>Details</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div>
+            <h2>Recent Claims</h2>
+            <p>Track your submitted insurance claims</p>
+          </div>
+          <button className="client-text-button" onClick={() => navigate("/client/claims")}>View All →</button>
+        </div>
+        {claims.length === 0 ? (
+          <EmptyState message="You do not have any claims yet." />
+        ) : (
+          <div className="client-table-wrap">
+            <table className="client-table">
+              <thead><tr><th>Claim Number</th><th>Policy</th><th>Incident Date</th><th>Claim Amount</th><th>Status</th><th>Action</th></tr></thead>
+              <tbody>
+                {claims.slice(0, 5).map((c) => (
+                  <tr key={c.claim_id}>
+                    <td>{c.claim_number}</td>
+                    <td>{c.policy_number || c.policy_name}</td>
+                    <td>{date(c.incident_date)}</td>
+                    <td>{money(c.claim_amount)}</td>
+                    <td><Status value={c.status} statusClass={statusClass} /></td>
+                    <td><button className="client-small-button" onClick={() => navigate(`/client/claims/${c.claim_id}`)}>Details</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function ProfilePage({ customer }) {
+  return (
+    <section className="client-panel">
+      <div className="client-section-heading">
+        <div><h2>My Profile</h2><p>Your registered customer information</p></div>
+        <span className="client-profile-mark">♙</span>
+      </div>
+      <div className="client-info-grid profile-grid">
+        <Info label="Customer ID" value={customer?.customer_id} />
+        <Info label="Customer Code" value={customer?.customer_code} />
+        <Info label="Full Name" value={customer?.customer_name} />
+        <Info label="Email Address" value={customer?.email} />
+        <Info label="Phone Number" value={customer?.phone} />
+        <Info label="Address" value={customer?.address} />
+      </div>
+      <p className="client-muted-note">To update your registered details, please contact HarborPoint support.</p>
+    </section>
+  );
+}
+
+function PoliciesPage({ policies, money, date, statusClass }) {
+  const navigate = useNavigate();
+  return (
+    <section className="client-panel">
+      <div className="client-section-heading">
+        <div><h2>My Insurance Policies</h2><p>All policies linked to your customer account</p></div>
+        <span className="client-count">{policies.length} Policies</span>
+      </div>
+      {policies.length === 0 ? <EmptyState message="No policies are currently linked to your account." /> : (
+        <div className="client-card-grid">
+          {policies.map((p) => (
+            <article className="client-policy-card" key={p.policy_id}>
+              <div className="client-policy-card-top">
+                <span className="client-policy-icon">▤</span>
+                <Status value={p.status} statusClass={statusClass} />
+              </div>
+              <h3>{p.policy_name}</h3>
+              <p className="client-policy-number">{p.policy_number || `POL-${p.policy_id}`}</p>
+              <div className="client-card-details">
+                <Info label="Policy Type" value={p.policy_type} />
+                <Info label="Coverage Amount" value={money(p.coverage_amount)} />
+                <Info label="Start Date" value={date(p.start_date)} />
+                <Info label="End Date" value={date(p.end_date)} />
+              </div>
+              <button className="client-primary-button client-full-button" onClick={() => navigate(`/client/policies/${p.policy_id}`)}>View Full Details →</button>
+            </article>
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
+function PolicyDetailsPage({ policies, money, date, statusClass }) {
+  const { policyId } = useParams();
+  const navigate = useNavigate();
+  const policy = policies.find((p) => String(p.policy_id) === policyId);
+
+  if (!policy) return <NotFound title="Policy not found" onBack={() => navigate("/client/policies")} />;
+
+  return (
+    <>
+      <button className="client-back-button" onClick={() => navigate("/client/policies")}>← Back to My Policies</button>
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div><h2>{policy.policy_name}</h2><p>{policy.policy_number || `POL-${policy.policy_id}`}</p></div>
+          <Status value={policy.status} statusClass={statusClass} />
+        </div>
+        <div className="client-info-grid">
+          <Info label="Policy ID" value={policy.policy_id} />
+          <Info label="Policy Number" value={policy.policy_number} />
+          <Info label="Policy Name" value={policy.policy_name} />
+          <Info label="Policy Type" value={policy.policy_type} />
+          <Info label="Coverage Amount" value={money(policy.coverage_amount)} />
+          <Info label="Start Date" value={date(policy.start_date)} />
+          <Info label="End Date" value={date(policy.end_date)} />
+          <Info label="Status" value={policy.status} />
+        </div>
+        <h3 className="client-subheading">Additional Policy Information</h3>
+        {policy.policy_details && Object.keys(policy.policy_details).length ? (
+          <pre className="client-json">{JSON.stringify(policy.policy_details, null, 2)}</pre>
+        ) : <EmptyState message="No additional policy information is available." />}
+      </section>
+      <section className="client-panel">
+        <h2>Claims under this Policy</h2>
+        {!policy.claims?.length ? <EmptyState message="No claims have been submitted under this policy." /> : (
+          <div className="client-table-wrap">
+            <table className="client-table">
+              <thead><tr><th>Claim Number</th><th>Incident Date</th><th>Claim Amount</th><th>Status</th></tr></thead>
+              <tbody>{policy.claims.map((c) => (
+                <tr key={c.claim_id}>
+                  <td>{c.claim_number}</td><td>{date(c.incident_date)}</td><td>{money(c.claim_amount)}</td>
+                  <td><Status value={c.status} statusClass={statusClass} /></td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </>
+  );
+}
+
+function ClaimsPage({ claims, money, date, statusClass }) {
+  const navigate = useNavigate();
+  return (
+    <section className="client-panel">
+      <div className="client-section-heading">
+        <div><h2>My Claims</h2><p>All claims associated with your policies</p></div>
+        <span className="client-count">{claims.length} Claims</span>
+      </div>
+      {!claims.length ? <EmptyState message="You do not have any claims yet." /> : (
+        <div className="client-table-wrap">
+          <table className="client-table">
+            <thead><tr><th>Claim Number</th><th>Policy</th><th>Incident Date</th><th>Filed Date</th><th>Claim Amount</th><th>Status</th><th>Action</th></tr></thead>
+            <tbody>{claims.map((c) => (
+              <tr key={c.claim_id}>
+                <td>{c.claim_number}</td><td>{c.policy_number || c.policy_name}</td>
+                <td>{date(c.incident_date)}</td><td>{date(c.filed_date)}</td>
+                <td>{money(c.claim_amount)}</td><td><Status value={c.status} statusClass={statusClass} /></td>
+                <td><button className="client-small-button" onClick={() => navigate(`/client/claims/${c.claim_id}`)}>Details</button></td>
+              </tr>
+            ))}</tbody>
+          </table>
+        </div>
+      )}
+    </section>
+  );
+}
+
+function ClaimDetailsPage({ claims, money, date, statusClass }) {
+  const { claimId } = useParams();
+  const navigate = useNavigate();
+  const claim = claims.find((c) => String(c.claim_id) === claimId);
+
+  if (!claim) return <NotFound title="Claim not found" onBack={() => navigate("/client/claims")} />;
+
+  return (
+    <>
+      <button className="client-back-button" onClick={() => navigate("/client/claims")}>← Back to My Claims</button>
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div><h2>Claim {claim.claim_number}</h2><p>Claim information and current status</p></div>
+          <Status value={claim.status} statusClass={statusClass} />
+        </div>
+        <div className="client-info-grid">
+          <Info label="Claim ID" value={claim.claim_id} />
+          <Info label="Claim Number" value={claim.claim_number} />
+          <Info label="Related Policy" value={claim.policy_number || claim.policy_name} />
+          <Info label="Incident Date" value={date(claim.incident_date)} />
+          <Info label="Filed Date" value={date(claim.filed_date)} />
+          <Info label="Claim Amount" value={money(claim.claim_amount)} />
+          <Info label="Status" value={claim.status} />
+        </div>
+        <h3 className="client-subheading">Claim Description</h3>
+        <p className="client-description">{claim.description || "No additional description is available."}</p>
+      </section>
+    </>
+  );
+}
+
+function ApplyPage() {
+  return (
+    <>
+      <section className="client-apply-banner">
+        <span className="client-eyebrow">PROTECT WHAT MATTERS</span>
+        <h2>Find the right insurance for you.</h2>
+        <p>Explore our insurance categories and choose the protection that suits your needs.</p>
+      </section>
+      <section className="client-panel">
+        <div className="client-section-heading">
+          <div><h2>Insurance Options</h2><p>Explore the available insurance categories</p></div>
+        </div>
+        <div className="client-card-grid insurance-grid">
+          {insuranceOptions.map((option) => (
+            <article className="client-insurance-card" key={option.type}>
+              <div className="client-insurance-icon">{option.icon}</div>
+              <h3>{option.type}</h3>
+              <p>{option.description}</p>
+              <div className="client-coverage-note">{option.coverage}</div>
+              <span className="client-coming-soon">Application process coming soon</span>
+            </article>
+          ))}
+        </div>
+      </section>
+      <div className="client-application-note">
+        <strong>How to apply</strong>
+        <p>
+          Select the insurance type you need and contact HarborPoint support.
+          Online applications will be enabled after the secure application and
+          Admin-review process is connected.
+        </p>
+      </div>
+    </>
+  );
+}
+
+function StatCard({ label, value, icon }) {
+  return (
+    <article className="client-stat-card">
+      <div className="client-stat-icon">{icon}</div>
+      <div><p>{label}</p><strong>{value}</strong></div>
+    </article>
+  );
+}
+
+function Info({ label, value }) {
+  return <div className="client-info-item"><span>{label}</span><strong>{value || "—"}</strong></div>;
+}
+
+function Status({ value, statusClass }) {
+  return <span className={`client-status ${statusClass(value)}`}>{value || "Unknown"}</span>;
+}
+
+function EmptyState({ message }) {
+  return <div className="client-empty-state">{message}</div>;
+}
+
+function NotFound({ title, onBack }) {
+  return (
+    <section className="client-panel">
+      <h2>{title}</h2>
+      <button className="client-primary-button" onClick={onBack}>Go Back</button>
+    </section>
+  );
+}
+
+export default ClientDashboard;

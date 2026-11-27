@@ -1,0 +1,168 @@
+from pathlib import Path
+import re
+import unicodedata
+from difflib import SequenceMatcher
+import subprocess
+
+import pytesseract
+from PIL import Image, ImageEnhance, ImageFilter
+from pdf2image import convert_from_path
+
+
+SUPPORTED_IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_FILE_TYPES = SUPPORTED_IMAGE_TYPES | {".pdf"}
+
+
+def preprocess_image(image):
+    """Improve image quality before OCR."""
+    image = image.convert("L")
+    image = ImageEnhance.Contrast(image).enhance(2)
+    image = image.filter(ImageFilter.SHARPEN)
+
+    image = image.resize(
+        (image.width * 2, image.height * 2)
+    )
+
+    return image
+
+
+def extract_text_from_file(file_path):
+    """Extract text from searchable PDFs or images using English and Tamil OCR."""
+    path = Path(file_path)
+    extension = path.suffix.lower()
+
+    if not path.is_file():
+        raise FileNotFoundError("Document file not found.")
+
+    if extension not in SUPPORTED_FILE_TYPES:
+        raise ValueError("Unsupported document format.")
+
+    # First try embedded text for searchable PDFs.
+    if extension == ".pdf":
+        try:
+            result = subprocess.run(
+                ["pdftotext", "-layout", str(path), "-"],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=30,
+                check=True
+            )
+            embedded_text = result.stdout.strip()
+
+            if len(embedded_text) >= 20:
+                return embedded_text
+        except (subprocess.SubprocessError, FileNotFoundError):
+            pass
+
+        images = convert_from_path(
+            str(path),
+            dpi=300,
+            first_page=1,
+            last_page=5
+        )
+    else:
+        with Image.open(path) as image:
+            images = [image.copy()]
+
+    extracted_pages = []
+
+    for image in images:
+        processed_image = preprocess_image(image)
+
+        text = pytesseract.image_to_string(
+            processed_image,
+            lang="eng+tam",
+            config="--oem 1 --psm 6"
+        )
+
+        extracted_pages.append(text)
+
+    return "\n".join(extracted_pages).strip()
+
+
+def normalize_text(value):
+    """Normalize English and Tamil text without removing Tamil characters."""
+    if not value:
+        return ""
+
+    value = unicodedata.normalize("NFKC", str(value)).lower()
+    value = re.sub(r"[^\w\s]", " ", value, flags=re.UNICODE)
+    value = re.sub(r"\s+", " ", value)
+
+    return value.strip()
+
+
+def compare_text(registered_value, extracted_text):
+    """Require an exact, complete sequence of registered words in OCR text."""
+    registered = normalize_text(registered_value)
+    extracted = normalize_text(extracted_text)
+
+    if not registered or not extracted:
+        return {"status": "Manual Review", "score": 0}
+
+    registered_words = registered.split()
+    extracted_words = extracted.split()
+
+    # Match complete words in the correct order, not partial substrings.
+    matched = any(
+        extracted_words[index:index + len(registered_words)] == registered_words
+        for index in range(
+            len(extracted_words) - len(registered_words) + 1
+        )
+    )
+
+    if matched:
+        return {"status": "Match", "score": 100}
+
+    matched_words = set(registered_words) & set(extracted_words)
+    score = round(len(matched_words) / len(registered_words) * 100)
+
+    return {
+        "status": "Mismatch" if matched_words else "Manual Review",
+        "score": score
+    }
+
+
+def verify_customer_document(
+    document_type,
+    registered_name,
+    registered_address,
+    extracted_text
+):
+    """Compare OCR text with registered customer details."""
+
+    name_result = compare_text(
+        registered_name,
+        extracted_text
+    )
+
+    if document_type.lower() == "pan":
+        address_result = {
+            "status": "Not Applicable",
+            "score": None
+        }
+    else:
+        address_result = compare_text(
+            registered_address,
+            extracted_text
+        )
+
+    results = [name_result["status"]]
+
+    if address_result["status"] != "Not Applicable":
+        results.append(address_result["status"])
+
+    if "Mismatch" in results:
+        overall_status = "Mismatch"
+    elif "Manual Review" in results:
+        overall_status = "Manual Review"
+    else:
+        overall_status = "Match"
+
+    return {
+        "overall_status": overall_status,
+        "name": name_result,
+        "address": address_result
+    }

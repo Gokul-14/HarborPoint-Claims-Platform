@@ -1,0 +1,47 @@
+from flask import Blueprint, jsonify, current_app
+
+from app.auth_utils import role_required
+from app.services.customer_ocr_service import (
+    verify_uploaded_customer_document,
+)
+
+
+ocr_bp = Blueprint("ocr", __name__)
+
+
+@ocr_bp.route(
+    "/customers/<int:customer_id>/verify/<string:document_type>",
+    methods=["POST"]
+)
+@role_required("Admin", "Adjuster")
+def verify_customer_document_route(customer_id, document_type):
+    try:
+        result = verify_uploaded_customer_document(
+            customer_id,
+            document_type
+        )
+
+        return jsonify({
+            "message": "OCR verification completed",
+            "verification": result
+        }), 200
+
+    except LookupError as error:
+        return jsonify({"error": str(error)}), 404
+
+    except ValueError as error:
+        return jsonify({"error": str(error)}), 400
+
+    except FileNotFoundError:
+        return jsonify({
+            "error": "Uploaded customer document file not found."
+        }), 404
+
+    except Exception:
+        current_app.logger.exception(
+            "Customer document OCR verification failed."
+        )
+
+        return jsonify({
+            "error": "OCR verification failed. Please try again."
+        }), 500

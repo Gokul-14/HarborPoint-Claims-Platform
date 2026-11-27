@@ -1,0 +1,122 @@
+import { useNavigate } from "react-router-dom";
+
+function ClientDashboard({ theme, onToggleTheme }) {
+  const navigate = useNavigate();
+  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+  const isDark = theme === "dark";
+
+  const logout = () => {
+    sessionStorage.removeItem("access_token");
+    sessionStorage.removeItem("user");
+    navigate("/login", { replace: true });
+  };
+
+  const colors = {
+    page: isDark ? "#10151f" : "#f1f5f9",
+    text: isDark ? "#e5e7eb" : "#0f172a",
+    card: isDark ? "#191e29" : "#ffffff",
+    subtitle: isDark ? "#aebed1" : "#64748b",
+    notice: isDark ? "#173653" : "#e0f2fe",
+    noticeText: isDark ? "#a8d8ff" : "#075985",
+  };
+
+  return (
+    <div style={{ ...styles.page, background: colors.page, color: colors.text }}>
+      <header style={styles.header}>
+        <div>
+          <h1 style={styles.title}>HarborPoint Client Portal</h1>
+          <p style={{ ...styles.subtitle, color: colors.subtitle }}>
+            Welcome, {user.username || "Client"}
+          </p>
+        </div>
+        <div style={styles.headerActions}>
+          <button onClick={onToggleTheme} style={styles.themeToggle}>
+            {isDark ? "☀ Light" : "☾ Dark"}
+          </button>
+          <button onClick={logout} style={styles.logout}>Logout</button>
+        </div>
+      </header>
+
+      <h2 style={styles.heading}>My Insurance Overview</h2>
+
+      <div style={styles.grid}>
+        {[
+          ["My Policies", "View your linked insurance policies."],
+          ["My Claims", "Track the claims submitted under your policies."],
+          ["Claim Status", "Follow Pending, Under Review, Approved and Rejected updates."],
+        ].map(([title, description]) => (
+          <section key={title} style={{ ...styles.card, background: colors.card }}>
+            <h3>{title}</h3>
+            <p style={{ color: colors.subtitle }}>{description}</p>
+          </section>
+        ))}
+      </div>
+
+      <p style={{
+        ...styles.notice,
+        background: colors.notice,
+        color: colors.noticeText,
+      }}>
+        Your client portal is ready. Policy and claim information will appear
+        after the secure client-to-policy connection is implemented.
+      </p>
+    </div>
+  );
+}
+
+const styles = {
+  page: {
+    minHeight: "100vh",
+    padding: "35px",
+    boxSizing: "border-box",
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "15px",
+    flexWrap: "wrap",
+  },
+  headerActions: {
+    display: "flex",
+    alignItems: "center",
+    gap: "10px",
+  },
+  title: { marginBottom: "5px" },
+  subtitle: {},
+  heading: { marginTop: "40px" },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+    gap: "18px",
+    marginTop: "20px",
+  },
+  card: {
+    padding: "24px",
+    borderRadius: "12px",
+    boxShadow: "0 3px 12px rgba(0,0,0,0.06)",
+  },
+  themeToggle: {
+    padding: "11px 16px",
+    background: "#087fae",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+  logout: {
+    padding: "11px 20px",
+    background: "#dc2626",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+  notice: {
+    marginTop: "25px",
+    padding: "16px",
+    borderRadius: "8px",
+  },
+};
+
+export default ClientDashboard;

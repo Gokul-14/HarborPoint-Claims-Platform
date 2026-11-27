@@ -7,6 +7,11 @@ import { getPolicies } from "../services/policiesService";
 import { getAdjusters } from "../services/adjustersService";
 import { getTasks } from "../services/tasksService";
 import { getPayments } from "../services/paymentsService";
+import {
+  getClients,
+  linkClientCustomer,
+} from "../services/clientsService";
+import { getCustomers } from "../services/customersService";
 
 function Dashboard() {
   const [stats, setStats] = useState({
@@ -15,12 +20,28 @@ function Dashboard() {
     adjusters: 0,
     tasks: 0,
     payments: 0,
+    clients: 0,
+    activeClients: 0,
+    pendingClients: 0,
   });
 
   const [claims, setClaims] = useState([]);
   const [statusSummary, setStatusSummary] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+
+  const currentUser = JSON.parse(
+    sessionStorage.getItem("user") || "null"
+  );
+  const isAdmin = currentUser?.role === "Admin";
+
+  const [clientList, setClientList] = useState([]);
+  const [customerList, setCustomerList] = useState([]);
+  const [selectedClientId, setSelectedClientId] = useState("");
+  const [selectedCustomerId, setSelectedCustomerId] = useState("");
+  const [linkLoading, setLinkLoading] = useState(false);
+  const [linkMessage, setLinkMessage] = useState("");
+  const [linkError, setLinkError] = useState("");
 
   useEffect(() => {
     async function loadDashboard() {
@@ -42,6 +63,31 @@ function Dashboard() {
           tasks: results[3].data.length,
           payments: results[4].data.length,
         });
+
+        // Load client statistics for Admin and Manager.
+        if (["Admin", "Manager"].includes(currentUser?.role)) {
+          try {
+            const clientResponse = await getClients();
+            const clientData = clientResponse.data || {};
+
+            setStats((previous) => ({
+              ...previous,
+              clients: clientData.total_clients || 0,
+              activeClients: clientData.active_clients || 0,
+              pendingClients: clientData.pending_clients || 0,
+            }));
+
+            setClientList(clientData.clients || []);
+
+            // Only Admin can view and manage customer assignments.
+            if (isAdmin) {
+              const customerResponse = await getCustomers();
+              setCustomerList(customerResponse.data?.customers || []);
+            }
+          } catch (clientError) {
+            console.error("Client/customer loading error:", clientError);
+          }
+        }
 
         const sorted = [...allClaims].sort(
           (a, b) => new Date(b.filed_date) - new Date(a.filed_date)
@@ -78,6 +124,55 @@ function Dashboard() {
     loadDashboard();
   }, []);
 
+  const handleClientLink = async () => {
+    if (!selectedClientId) {
+      setLinkError("Please select a Client login.");
+      setLinkMessage("");
+      return;
+    }
+
+    setLinkLoading(true);
+    setLinkError("");
+    setLinkMessage("");
+
+    try {
+      const customerId = selectedCustomerId
+        ? Number(selectedCustomerId)
+        : null;
+
+      const response = await linkClientCustomer(
+        Number(selectedClientId),
+        customerId
+      );
+
+      const refreshed = await getClients();
+      const refreshedClients = refreshed.data?.clients || [];
+      setClientList(refreshedClients);
+
+      const selectedClient = refreshedClients.find(
+        (client) => String(client.user_id) === String(selectedClientId)
+      );
+
+      setSelectedCustomerId(
+        selectedClient?.customer_id
+          ? String(selectedClient.customer_id)
+          : ""
+      );
+
+      setLinkMessage(
+        response.data?.message || "Customer assignment updated successfully."
+      );
+    } catch (err) {
+      setLinkError(
+        err.response?.data?.error ||
+        err.response?.data?.message ||
+        "Unable to update customer assignment."
+      );
+    } finally {
+      setLinkLoading(false);
+    }
+  };
+
   const formatAmount = (amount) =>
     `₹${Number(amount || 0).toLocaleString("en-IN")}`;
 
@@ -88,6 +183,147 @@ function Dashboard() {
 
       {!loading && !error && (
         <>
+          {["Admin", "Manager"].includes(
+            JSON.parse(sessionStorage.getItem("user") || "null")?.role
+          ) && (
+            <section className="client-stats-grid">
+              <div className="client-stat-card">
+                <span>Total Clients</span>
+                <strong>{stats.clients}</strong>
+                <small>Registered customer accounts</small>
+              </div>
+
+              <div className="client-stat-card">
+                <span>Active Clients</span>
+                <strong>{stats.activeClients}</strong>
+                <small>Verified customer accounts</small>
+              </div>
+
+              <div className="client-stat-card">
+                <span>Pending Verification</span>
+                <strong>{stats.pendingClients}</strong>
+                <small>Waiting for company approval</small>
+              </div>
+            </section>
+          )}
+
+          {isAdmin && (
+            <section className="panel client-link-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Client Customer Linking</h2>
+                  <p>
+                    Assign each Client login to its correct customer record.
+                  </p>
+                </div>
+                <span className="panel-count">
+                  {clientList.length} client accounts
+                </span>
+              </div>
+
+              <div className="client-link-controls">
+                <label>
+                  <span>Client Login</span>
+                  <select
+                    value={selectedClientId}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setSelectedClientId(value);
+                      const client = clientList.find(
+                        (item) => String(item.user_id) === value
+                      );
+                      setSelectedCustomerId(
+                        client?.customer_id
+                          ? String(client.customer_id)
+                          : ""
+                      );
+                      setLinkMessage("");
+                      setLinkError("");
+                    }}
+                  >
+                    <option value="">Select Client</option>
+                    {clientList.map((client) => (
+                      <option
+                        key={client.user_id}
+                        value={client.user_id}
+                      >
+                        {client.username} ({client.email})
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <label>
+                  <span>Customer Record</span>
+                  <select
+                    value={selectedCustomerId}
+                    onChange={(event) => {
+                      setSelectedCustomerId(event.target.value);
+                      setLinkMessage("");
+                      setLinkError("");
+                    }}
+                    disabled={!selectedClientId}
+                  >
+                    <option value="">Unlinked — No customer assigned</option>
+                    {customerList.map((customer) => (
+                      <option
+                        key={customer.customer_id}
+                        value={customer.customer_id}
+                      >
+                        {customer.customer_code || `ID ${customer.customer_id}`}
+                        {" — "}
+                        {customer.customer_name}
+                        {" (ID: "}
+                        {customer.customer_id}
+                        {")"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+
+                <button
+                  type="button"
+                  className="client-link-button"
+                  onClick={handleClientLink}
+                  disabled={!selectedClientId || linkLoading}
+                >
+                  {linkLoading ? "Saving..." : "Save Customer Link"}
+                </button>
+              </div>
+
+              {selectedClientId && (
+                <p className="client-link-current">
+                  Current assignment:{" "}
+                  <strong>
+                    {clientList.find(
+                      (client) =>
+                        String(client.user_id) === String(selectedClientId)
+                    )?.customer_id
+                      ? `Customer ID ${
+                          clientList.find(
+                            (client) =>
+                              String(client.user_id) === String(selectedClientId)
+                          ).customer_id
+                        }`
+                      : "Not linked"}
+                  </strong>
+                </p>
+              )}
+
+              {linkMessage && (
+                <p className="client-link-success">{linkMessage}</p>
+              )}
+              {linkError && (
+                <p className="client-link-error">{linkError}</p>
+              )}
+              <p className="client-link-help">
+                Select the correct customer record carefully. A customer can
+                only be linked to one Client login at a time. Select
+                “Unlinked” to remove an existing assignment.
+              </p>
+            </section>
+          )}
+
           <section className="dashboard-main-grid">
             <div className="panel claims-queue">
               <div className="panel-heading">

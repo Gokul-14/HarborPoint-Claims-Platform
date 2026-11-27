@@ -1,10 +1,13 @@
 
 import { useEffect, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
   getTasks,
   createTask,
   updateTask,
   deleteTask,
+  rejectTask,
+  getTaskUpload,
 } from "../services/tasksService";
 
 const emptyForm = {
@@ -18,6 +21,10 @@ const emptyForm = {
 };
 
 function Tasks() {
+  const currentUser = JSON.parse(sessionStorage.getItem("user") || "{}");
+  const isAdmin = currentUser.role === "Admin";
+  const isAdjuster = currentUser.role === "Adjuster";
+  const navigate = useNavigate();
   const [tasks, setTasks] = useState([]);
   const [form, setForm] = useState(emptyForm);
   const [editingId, setEditingId] = useState(null);
@@ -134,6 +141,45 @@ function Tasks() {
     }
   };
 
+  const handleRejectTask = async (id) => {
+    if (!window.confirm("Are you sure you want to reject this task?")) {
+      return;
+    }
+
+    try {
+      setError("");
+      setMessage("");
+      await rejectTask(id);
+      setMessage("Task rejected successfully.");
+      await loadTasks();
+    } catch (err) {
+      setError(
+        err.response?.data?.message ||
+        err.response?.data?.error ||
+        "Unable to reject task."
+      );
+    }
+  };
+
+  const handleDownloadSubmission = async (taskId, imageType, label) => {
+    try {
+      const response = await getTaskUpload(taskId, imageType);
+      const url = URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = `${label}_${taskId}`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+        `Unable to download ${label}.`
+      );
+    }
+  };
+
   const handleCancel = () => {
     setForm(emptyForm);
     setEditingId(null);
@@ -194,6 +240,8 @@ function Tasks() {
     "In Progress": "#60a5fa",
     Completed: "#4ade80",
     "On Hold": "#f87171",
+    Rejected: "#ef4444",
+    Submitted: "#c084fc",
   };
 
   return (
@@ -223,12 +271,14 @@ function Tasks() {
           </p>
         </div>
 
-        <button
-          onClick={openAdd}
-          style={{ ...buttonStyle, background: "#2563eb" }}
-        >
-          + Add Task
-        </button>
+        {isAdmin && (
+          <button
+            onClick={openAdd}
+            style={{ ...buttonStyle, background: "#2563eb" }}
+          >
+            + Add Task
+          </button>
+        )}
       </div>
 
       {/* Messages */}
@@ -257,7 +307,7 @@ function Tasks() {
       )}
 
       {/* Add / Edit Task Form */}
-      {showForm && (
+      {isAdmin && showForm && (
         <form
           onSubmit={handleSubmit}
           style={{
@@ -447,6 +497,8 @@ function Tasks() {
                   {[
                     "ID",
                     "Claim ID",
+                    "Claim Number",
+                    "Customer Name",
                     "Adjuster ID",
                     "Title",
                     "Due Date",
@@ -469,6 +521,8 @@ function Tasks() {
                   <tr key={task.task_id}>
                     <td style={cellStyle}>{task.task_id}</td>
                     <td style={cellStyle}>{task.claim_id}</td>
+                    <td style={cellStyle}>{task.claim_number || "—"}</td>
+                    <td style={cellStyle}>{task.customer_name || "—"}</td>
                     <td style={cellStyle}>{task.adjuster_id}</td>
                     <td style={cellStyle}>{task.title}</td>
                     <td style={cellStyle}>{task.due_date}</td>
@@ -495,27 +549,113 @@ function Tasks() {
                       <div style={{
                         display: "flex",
                         gap: "8px",
+                        flexWrap: "wrap",
                       }}>
-                        <button
-                          onClick={() => handleEdit(task)}
-                          style={{
-                            ...buttonStyle,
-                            background: "#2563eb",
-                          }}
-                        >
-                          Edit
-                        </button>
+                        {isAdjuster && (
+                          <button
+                            onClick={() => navigate(`/tasks/${task.task_id}`)}
+                            style={{
+                              ...buttonStyle,
+                              background: "#0891b2",
+                            }}
+                          >
+                            View
+                          </button>
+                        )}
 
-                        <button
-                          onClick={() => handleDelete(task.task_id)}
-                          style={{
-                            ...buttonStyle,
-                            background: "#dc2626",
-                          }}
-                        >
-                          Delete
-                        </button>
+                        {isAdjuster && ["Assigned", "Pending", "In Progress"].includes(task.status) && (
+                          <button
+                            onClick={() => handleRejectTask(task.task_id)}
+                            style={{
+                              ...buttonStyle,
+                              background: "#dc2626",
+                            }}
+                          >
+                            Reject
+                          </button>
+                        )}
+
+                        {isAdmin && (
+                          <>
+                            <button
+                              onClick={() => navigate(`/tasks/${task.task_id}`)}
+                              style={{
+                                ...buttonStyle,
+                                background: "#0891b2",
+                              }}
+                            >
+                              View
+                            </button>
+
+                            <button
+                              onClick={() => handleEdit(task)}
+                              style={{
+                                ...buttonStyle,
+                                background: "#2563eb",
+                              }}
+                            >
+                              Edit
+                            </button>
+
+                            <button
+                              onClick={() => handleDelete(task.task_id)}
+                              style={{
+                                ...buttonStyle,
+                                background: "#dc2626",
+                              }}
+                            >
+                              Delete
+                            </button>
+                          </>
+                        )}
                       </div>
+
+                      {isAdmin && task.recommended_amount && (
+                        <div style={{
+                          marginTop: "12px",
+                          paddingTop: "10px",
+                          borderTop: "1px solid #334155",
+                          minWidth: "170px",
+                        }}>
+                          <div style={{
+                            color: "#c4b5fd",
+                            fontWeight: "700",
+                            marginBottom: "8px",
+                          }}>
+                            Recommended: ₹ {task.recommended_amount}
+                          </div>
+
+                          {task.adjuster_photo_url && (
+                            <button
+                              onClick={() => handleDownloadSubmission(
+                                task.task_id, "adjuster", "Adjuster_File"
+                              )}
+                              style={{
+                                ...buttonStyle,
+                                background: "#0e7490",
+                                margin: "3px",
+                              }}
+                            >
+                              Adjuster File
+                            </button>
+                          )}
+
+                          {task.vehicle_inspection_photo_url && (
+                            <button
+                              onClick={() => handleDownloadSubmission(
+                                task.task_id, "vehicle", "Vehicle_Inspection"
+                              )}
+                              style={{
+                                ...buttonStyle,
+                                background: "#0e7490",
+                                margin: "3px",
+                              }}
+                            >
+                              Vehicle File
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </td>
                   </tr>
                 ))}

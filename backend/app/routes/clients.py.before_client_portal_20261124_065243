@@ -1,0 +1,112 @@
+from flask import Blueprint, request, jsonify
+from flask_jwt_extended import jwt_required, get_jwt
+from app import db
+from app.models import User
+
+clients_bp = Blueprint("clients", __name__)
+
+
+# PUBLIC CLIENT REGISTRATION
+@clients_bp.route("/register", methods=["POST"])
+def register_client():
+    data = request.get_json() or {}
+
+    username = (data.get("username") or "").strip()
+    email = (data.get("email") or "").strip().lower()
+    password = data.get("password") or ""
+
+    if not username or not email or not password:
+        return jsonify({
+            "error": "Username, email and password are required"
+        }), 400
+
+    if len(password) < 8:
+        return jsonify({
+            "error": "Password must contain at least 8 characters"
+        }), 400
+
+    existing = User.query.filter(
+        db.or_(User.username == username, User.email == email)
+    ).first()
+
+    if existing:
+        return jsonify({
+            "error": "Username or email already exists"
+        }), 409
+
+    client = User(
+        username=username,
+        email=email,
+        role="Client",
+        is_active=False
+    )
+    client.set_password(password)
+
+    try:
+        db.session.add(client)
+        db.session.commit()
+    except Exception:
+        db.session.rollback()
+        return jsonify({"error": "Unable to register client"}), 500
+
+    return jsonify({
+        "message": "Registration successful. Waiting for company verification.",
+        "client_id": client.user_id,
+        "status": "Pending Verification"
+    }), 201
+
+
+# COMPANY: CLIENT LIST AND STATISTICS
+@clients_bp.route("/", methods=["GET"])
+@jwt_required()
+def get_clients():
+    role = get_jwt().get("role")
+
+    if role not in ["Admin", "Manager"]:
+        return jsonify({"error": "Access denied"}), 403
+
+    clients = User.query.filter_by(role="Client").order_by(
+        User.user_id.desc()
+    ).all()
+
+    return jsonify({
+        "total_clients": len(clients),
+        "active_clients": sum(1 for c in clients if c.is_active),
+        "pending_clients": sum(1 for c in clients if not c.is_active),
+        "clients": [
+            {
+                "user_id": c.user_id,
+                "username": c.username,
+                "email": c.email,
+                "status": "Active" if c.is_active else "Pending Verification"
+            }
+            for c in clients
+        ]
+    }), 200
+
+
+# COMPANY: VERIFY CLIENT
+@clients_bp.route("/<int:user_id>/verify", methods=["PATCH"])
+@jwt_required()
+def verify_client(user_id):
+    role = get_jwt().get("role")
+
+    if role not in ["Admin", "Manager"]:
+        return jsonify({"error": "Access denied"}), 403
+
+    client = User.query.filter_by(
+        user_id=user_id,
+        role="Client"
+    ).first()
+
+    if not client:
+        return jsonify({"error": "Client not found"}), 404
+
+    client.is_active = True
+    db.session.commit()
+
+    return jsonify({
+        "message": "Client verified successfully",
+        "client_id": client.user_id,
+        "status": "Active"
+    }), 200

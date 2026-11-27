@@ -1,0 +1,97 @@
+import { useNavigate } from "react-router-dom";
+
+function ClientDashboard() {
+  const navigate = useNavigate();
+  const user = JSON.parse(sessionStorage.getItem("user") || "{}");
+
+  const logout = () => {
+    sessionStorage.removeItem("access_token");
+    sessionStorage.removeItem("user");
+    navigate("/login", { replace: true });
+  };
+
+  return (
+    <div style={styles.page}>
+      <header style={styles.header}>
+        <div>
+          <h1 style={styles.title}>HarborPoint Client Portal</h1>
+          <p style={styles.subtitle}>Welcome, {user.username || "Client"}</p>
+        </div>
+        <button onClick={logout} style={styles.logout}>Logout</button>
+      </header>
+
+      <h2 style={styles.heading}>My Insurance Overview</h2>
+
+      <div style={styles.grid}>
+        <section style={styles.card}>
+          <h3>My Policies</h3>
+          <p>View your linked insurance policies.</p>
+        </section>
+
+        <section style={styles.card}>
+          <h3>My Claims</h3>
+          <p>Track the claims submitted under your policies.</p>
+        </section>
+
+        <section style={styles.card}>
+          <h3>Claim Status</h3>
+          <p>Follow Pending, Under Review, Approved and Rejected updates.</p>
+        </section>
+      </div>
+
+      <p style={styles.notice}>
+        Your client portal is ready. Policy and claim information will appear
+        after the secure client-to-policy connection is implemented.
+      </p>
+    </div>
+  );
+}
+
+const styles = {
+  page: {
+    minHeight: "100vh",
+    padding: "35px",
+    background: "#f1f5f9",
+    color: "#0f172a",
+    boxSizing: "border-box",
+  },
+  header: {
+    display: "flex",
+    justifyContent: "space-between",
+    alignItems: "center",
+    gap: "15px",
+    flexWrap: "wrap",
+  },
+  title: { marginBottom: "5px" },
+  subtitle: { color: "#64748b" },
+  heading: { marginTop: "40px" },
+  grid: {
+    display: "grid",
+    gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+    gap: "18px",
+    marginTop: "20px",
+  },
+  card: {
+    background: "#ffffff",
+    padding: "24px",
+    borderRadius: "12px",
+    boxShadow: "0 3px 12px rgba(0,0,0,0.06)",
+  },
+  logout: {
+    padding: "11px 20px",
+    background: "#dc2626",
+    color: "#ffffff",
+    border: "none",
+    borderRadius: "6px",
+    cursor: "pointer",
+  },
+  notice: {
+    marginTop: "25px",
+    padding: "16px",
+    background: "#e0f2fe",
+    borderRadius: "8px",
+    color: "#075985",
+  },
+};
+
+export default ClientDashboard;

@@ -1,0 +1,167 @@
+from pathlib import Path
+import re
+import unicodedata
+from difflib import SequenceMatcher
+
+import pytesseract
+from PIL import Image, ImageEnhance, ImageFilter
+from pdf2image import convert_from_path
+
+
+SUPPORTED_IMAGE_TYPES = {".jpg", ".jpeg", ".png", ".webp"}
+SUPPORTED_FILE_TYPES = SUPPORTED_IMAGE_TYPES | {".pdf"}
+
+
+def preprocess_image(image):
+    """Improve image quality before OCR."""
+    image = image.convert("L")
+    image = ImageEnhance.Contrast(image).enhance(2)
+    image = image.filter(ImageFilter.SHARPEN)
+
+    image = image.resize(
+        (image.width * 2, image.height * 2)
+    )
+
+    return image
+
+
+def extract_text_from_file(file_path):
+    """Extract text from an image or the first five PDF pages."""
+    path = Path(file_path)
+    extension = path.suffix.lower()
+
+    if not path.is_file():
+        raise FileNotFoundError("Document file not found.")
+
+    if extension not in SUPPORTED_FILE_TYPES:
+        raise ValueError("Unsupported document format.")
+
+    extracted_pages = []
+
+    if extension == ".pdf":
+        pages = convert_from_path(
+            str(path),
+            dpi=200,
+            first_page=1,
+            last_page=5
+        )
+
+        images = pages
+    else:
+        with Image.open(path) as image:
+            images = [image.copy()]
+
+    for image in images:
+        processed_image = preprocess_image(image)
+
+        text = pytesseract.image_to_string(
+            processed_image,
+            lang="eng",
+            config="--psm 6"
+        )
+
+        extracted_pages.append(text)
+
+    return "\n".join(extracted_pages).strip()
+
+
+def normalize_text(value):
+    """Normalize text for comparison."""
+    if not value:
+        return ""
+
+    value = unicodedata.normalize("NFKD", str(value))
+    value = value.encode("ascii", "ignore").decode("ascii")
+    value = value.lower()
+    value = re.sub(r"[^a-z0-9\s]", " ", value)
+    value = re.sub(r"\s+", " ", value)
+
+    return value.strip()
+
+
+def compare_text(registered_value, extracted_text):
+    """Compare registered details against OCR text."""
+    registered = normalize_text(registered_value)
+    extracted = normalize_text(extracted_text)
+
+    if not registered or not extracted:
+        return {
+            "status": "Manual Review",
+            "score": 0
+        }
+
+    if registered in extracted:
+        return {
+            "status": "Match",
+            "score": 100
+        }
+
+    registered_words = set(registered.split())
+    extracted_words = set(extracted.split())
+
+    matched_words = registered_words & extracted_words
+
+    score = round(
+        len(matched_words) / len(registered_words) * 100
+    )
+
+    similarity = SequenceMatcher(
+        None,
+        registered,
+        extracted
+    ).ratio()
+
+    if score >= 80 or similarity >= 0.85:
+        status = "Match"
+    elif score < 40:
+        status = "Mismatch"
+    else:
+        status = "Manual Review"
+
+    return {
+        "status": status,
+        "score": score
+    }
+
+
+def verify_customer_document(
+    document_type,
+    registered_name,
+    registered_address,
+    extracted_text
+):
+    """Compare OCR text with registered customer details."""
+
+    name_result = compare_text(
+        registered_name,
+        extracted_text
+    )
+
+    if document_type.lower() == "pan":
+        address_result = {
+            "status": "Not Applicable",
+            "score": None
+        }
+    else:
+        address_result = compare_text(
+            registered_address,
+            extracted_text
+        )
+
+    results = [name_result["status"]]
+
+    if address_result["status"] != "Not Applicable":
+        results.append(address_result["status"])
+
+    if "Mismatch" in results:
+        overall_status = "Mismatch"
+    elif "Manual Review" in results:
+        overall_status = "Manual Review"
+    else:
+        overall_status = "Match"
+
+    return {
+        "overall_status": overall_status,
+        "name": name_result,
+        "address": address_result
+    }

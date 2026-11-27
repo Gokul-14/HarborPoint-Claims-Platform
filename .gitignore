@@ -40,3 +40,38 @@ backend/ml_data/*.csv
 *.sql
 *.dump
 *.backup
+
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+backend/.env
+frontend/.env
+
+# Dependencies
+node_modules/
+venv/
+__pycache__/
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Build files
+frontend/dist/
+build/
+
+# Python
+*.pyc
+
+# Uploads and backups
+backend/uploads/
+backend/backups/
+backups_before_*/
+
+# Logs
+*.log
+
+# IDE
+.vscode/

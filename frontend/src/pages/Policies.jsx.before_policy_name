@@ -1,0 +1,779 @@
+import { useEffect, useState } from "react";
+import {
+  getPolicies,
+  createPolicy,
+  updatePolicy,
+  deletePolicy,
+} from "../services/policiesService";
+import { getCustomers, createCustomer } from "../services/customersService";
+
+const emptyForm = {
+  customer_id: "",
+  policy_type: "Vehicle",
+  coverage_amount: "",
+  start_date: "",
+  end_date: "",
+  status: "Active",
+  policy_details: {},
+};
+
+const typeFields = {
+  Vehicle: [
+    ["registration_number", "Vehicle Registration Number"],
+    ["vehicle_make", "Vehicle Make"],
+    ["vehicle_model", "Vehicle Model"],
+    ["vehicle_year", "Manufacturing Year"],
+    ["owner_name", "Vehicle Owner"],
+    ["rc_number", "RC Number"],
+  ],
+  Health: [
+    ["patient_name", "Patient Name"],
+    ["date_of_birth", "Date of Birth"],
+    ["hospital_name", "Hospital Name"],
+    ["medical_document", "Medical Document Reference"],
+  ],
+  Travel: [
+    ["destination", "Destination"],
+    ["traveller_name", "Traveller Name"],
+    ["departure_date", "Departure Date"],
+    ["return_date", "Return Date"],
+  ],
+  Life: [
+    ["insured_person", "Insured Person"],
+    ["nominee_name", "Nominee Name"],
+    ["nominee_relation", "Nominee Relationship"],
+    ["occupation", "Occupation"],
+  ],
+  Home: [
+    ["property_address", "Property Address"],
+    ["property_type", "Property Type"],
+    ["property_owner", "Property Owner"],
+    ["property_value", "Property Value"],
+  ],
+};
+
+function Policies() {
+  const [policies, setPolicies] = useState([]);
+  const [customers, setCustomers] = useState([]);
+  const [form, setForm] = useState(emptyForm);
+  const [search, setSearch] = useState("");
+  const [editingId, setEditingId] = useState(null);
+  const [showForm, setShowForm] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
+  const [message, setMessage] = useState("");
+  const [showBulkForm, setShowBulkForm] = useState(false);
+  const [customerMode, setCustomerMode] = useState("existing");
+  const [bulkCustomerId, setBulkCustomerId] = useState("");
+  const [newCustomer, setNewCustomer] = useState({
+    customer_name: "", email: "", phone: "", address: ""
+  });
+  const [bulkPolicies, setBulkPolicies] = useState([
+    { ...emptyForm, policy_details: {} }
+  ]);
+
+
+  const inputStyle = {
+    width: "100%",
+    padding: "12px",
+    marginTop: "8px",
+    border: "1px solid #475569",
+    borderRadius: "7px",
+    background: "#1e293b",
+    color: "white",
+    boxSizing: "border-box",
+    fontSize: "14px",
+  };
+
+  const fieldStyle = {
+    display: "flex",
+    flexDirection: "column",
+    minWidth: 0,
+    marginBottom: "17px",
+  };
+
+  const buttonStyle = {
+    padding: "10px 16px",
+    border: "none",
+    borderRadius: "7px",
+    cursor: "pointer",
+    marginRight: "8px",
+    marginBottom: "5px",
+    color: "white",
+    fontSize: "13px",
+    fontWeight: "600",
+  };
+
+  const loadData = async () => {
+    setLoading(true);
+    try {
+      const [policyResponse, customerResponse] = await Promise.all([
+        getPolicies(),
+        getCustomers(),
+      ]);
+
+      setPolicies(policyResponse.data);
+      setCustomers(customerResponse.data.customers || []);
+      setError("");
+    } catch (err) {
+      setError(
+        err.response?.data?.error ||
+        "Unable to load policies or customers. Please check your login."
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadData();
+  }, []);
+
+  const handleChange = (e) => {
+    const { name, value } = e.target;
+    setForm((old) => ({ ...old, [name]: value }));
+  };
+
+  const handleDetailChange = (e) => {
+    const { name, value } = e.target;
+    setForm((old) => ({
+      ...old,
+      policy_details: {
+        ...old.policy_details,
+        [name]: value,
+      },
+    }));
+  };
+
+  const openAdd = () => {
+    setEditingId(null);
+    setForm(emptyForm);
+    setCustomerMode("existing");
+    setBulkCustomerId("");
+    setNewCustomer({ customer_name: "", email: "", phone: "", address: "" });
+    setBulkPolicies([{ ...emptyForm, policy_details: {} }]);
+    setMessage("");
+    setShowForm(false);
+    setShowBulkForm(true);
+  };
+
+  const openEdit = (policy) => {
+    setEditingId(policy.policy_id);
+    setForm({
+      customer_id: String(policy.customer_id || ""),
+      policy_type: policy.policy_type || "Vehicle",
+      coverage_amount: policy.coverage_amount ?? "",
+      start_date: policy.start_date || "",
+      end_date: policy.end_date || "",
+      status: policy.status || "Active",
+      policy_details: policy.policy_details || {},
+    });
+    setMessage("");
+    setShowForm(true);
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setMessage("");
+
+    const data = {
+      ...form,
+      customer_id: Number(form.customer_id),
+      coverage_amount: Number(form.coverage_amount),
+    };
+
+    try {
+      if (editingId) {
+        await updatePolicy(editingId, data);
+        setMessage("Policy updated successfully.");
+      } else {
+        const response = await createPolicy(data);
+        setMessage(
+          `Policy ${response.data.policy.policy_number} created successfully.`
+        );
+      }
+
+      setShowForm(false);
+      setForm(emptyForm);
+      setEditingId(null);
+      await loadData();
+    } catch (err) {
+      const details = err.response?.data?.details;
+      setMessage(
+        details?.join(" ") ||
+        err.response?.data?.error ||
+        "Unable to save policy."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+
+  const updateBulkPolicy = (index, field, value) => {
+    setBulkPolicies((old) => old.map((item, i) =>
+      i === index ? {
+        ...item,
+        [field]: value,
+        ...(field === "policy_type" ? { policy_details: {} } : {})
+      } : item
+    ));
+  };
+
+  const updateBulkDetail = (index, field, value) => {
+    setBulkPolicies((old) => old.map((item, i) =>
+      i === index ? {
+        ...item,
+        policy_details: { ...item.policy_details, [field]: value }
+      } : item
+    ));
+  };
+
+  const handleBulkSubmit = async (e) => {
+    e.preventDefault();
+    setSaving(true);
+    setMessage("");
+
+    try {
+      let customerId = bulkCustomerId;
+
+      if (customerMode === "new") {
+        if (!newCustomer.customer_name.trim()) {
+          throw new Error("Enter the customer name.");
+        }
+
+        const customerResponse = await createCustomer(newCustomer);
+        const customer = customerResponse.data.customer;
+        customerId = String(customer.customer_id);
+      }
+
+      if (!customerId) {
+        throw new Error("Select or create a customer.");
+      }
+
+      // Save each policy against the same customer.
+      const createdNumbers = [];
+      for (const item of bulkPolicies) {
+        const data = {
+          ...item,
+          customer_id: Number(customerId),
+          coverage_amount: Number(item.coverage_amount)
+        };
+        const response = await createPolicy(data);
+        createdNumbers.push(response.data.policy.policy_number);
+      }
+
+      setMessage(
+        `${createdNumbers.length} policies created successfully: ${createdNumbers.join(", ")}`
+      );
+      setShowBulkForm(false);
+      setBulkPolicies([{ ...emptyForm, policy_details: {} }]);
+      await loadData();
+    } catch (err) {
+      setMessage(
+        err.response?.data?.details?.join(" ") ||
+        err.response?.data?.error ||
+        err.message ||
+        "Unable to save policies."
+      );
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleDelete = async (policy) => {
+    if (!window.confirm(`Delete policy ${policy.policy_number}?`)) return;
+
+    try {
+      await deletePolicy(policy.policy_id);
+      setMessage("Policy deleted successfully.");
+      await loadData();
+    } catch (err) {
+      setMessage(
+        err.response?.data?.reason ||
+        err.response?.data?.error ||
+        "Unable to delete policy."
+      );
+    }
+  };
+
+  const filteredPolicies = policies.filter((p) =>
+    `${p.policy_number} ${p.customer_name} ${p.customer_code || ""} ${p.policy_type}`
+      .toLowerCase()
+      .includes(search.toLowerCase())
+  );
+
+  const selectedFields = typeFields[form.policy_type] || [];
+
+  return (
+    <div style={{
+      padding: "28px",
+      minHeight: "100vh",
+      width: "100%",
+      boxSizing: "border-box",
+      background: "#0f172a",
+      color: "#e5e7eb",
+    }}>
+      <h1>Policies Management</h1>
+
+      <p style={{ color: "#94a3b8", marginTop: "8px" }}>
+        Manage insurance policies and coverage.
+      </p>
+
+      <div style={{
+        margin: "22px 0",
+        display: "flex",
+        gap: "12px",
+        flexWrap: "wrap",
+      }}>
+        <input
+          placeholder="Search policy, customer or type..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          style={{ ...inputStyle, maxWidth: "400px", marginTop: 0 }}
+        />
+
+        <button onClick={openAdd}
+          style={{ ...buttonStyle, background: "#087fae" }}>
+          + Add Policy
+        </button>
+
+      </div>
+
+      {message && (
+        <p style={{ color: "#4ade80", marginBottom: "15px" }}>
+          {message}
+        </p>
+      )}
+
+      {error && <p style={{ color: "#f87171" }}>{error}</p>}
+      {loading && <p>Loading data...</p>}
+
+      {showForm && (
+        <form onSubmit={handleSubmit} style={{
+          background: "#1e293b",
+          padding: "25px",
+          borderRadius: "12px",
+          marginBottom: "25px",
+          border: "1px solid #334155",
+        }}>
+          <h2>{editingId ? "Edit Policy" : "Create New Policy"}</h2>
+
+          {!editingId && (
+            <p style={{ color: "#4ade80" }}>
+              Policy Number will be generated automatically when saved.
+            </p>
+          )}
+
+          {editingId && (
+            <p style={{ color: "#94a3b8" }}>
+              Editing policy. The existing Policy Number will be preserved.
+            </p>
+          )}
+
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gap: "0 20px",
+          }}>
+            <div style={fieldStyle}>
+              <label>Customer</label>
+              <select
+                name="customer_id"
+                value={form.customer_id}
+                onChange={handleChange}
+                required
+                style={inputStyle}
+              >
+                <option value="">Select Customer</option>
+                {customers.map((customer) => (
+                  <option key={customer.customer_id}
+                    value={customer.customer_id}>
+                    {customer.customer_code} - {customer.customer_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div style={fieldStyle}>
+              <label>Policy Type</label>
+              <select
+                name="policy_type"
+                value={form.policy_type}
+                onChange={(e) => setForm({
+                  ...form,
+                  policy_type: e.target.value,
+                  policy_details: {},
+                })}
+                style={inputStyle}
+                required
+              >
+                {Object.keys(typeFields).map((type) => (
+                  <option key={type} value={type}>{type}</option>
+                ))}
+              </select>
+            </div>
+
+            <div style={fieldStyle}>
+              <label>Coverage Amount (₹)</label>
+              <input
+                name="coverage_amount"
+                type="number"
+                min="0.01"
+                step="0.01"
+                value={form.coverage_amount}
+                onChange={handleChange}
+                required
+                style={inputStyle}
+              />
+            </div>
+
+            <div style={fieldStyle}>
+              <label>Start Date</label>
+              <input
+                name="start_date"
+                type="date"
+                value={form.start_date}
+                onChange={handleChange}
+                required
+                style={inputStyle}
+              />
+            </div>
+
+            <div style={fieldStyle}>
+              <label>End Date</label>
+              <input
+                name="end_date"
+                type="date"
+                value={form.end_date}
+                onChange={handleChange}
+                required
+                style={inputStyle}
+              />
+            </div>
+
+            <div style={fieldStyle}>
+              <label>Status</label>
+              <select
+                name="status"
+                value={form.status}
+                onChange={handleChange}
+                style={inputStyle}
+              >
+                <option>Active</option>
+                <option>Expired</option>
+                <option>Pending</option>
+                <option>Cancelled</option>
+              </select>
+            </div>
+          </div>
+
+          <h3 style={{ marginTop: "12px" }}>
+            {form.policy_type} Details
+          </h3>
+
+          <div style={{
+            display: "grid",
+            gridTemplateColumns: "repeat(auto-fit, minmax(240px, 1fr))",
+            gap: "0 20px",
+          }}>
+            {selectedFields.map(([name, label]) => (
+              <div key={name} style={fieldStyle}>
+                <label>{label}</label>
+                <input
+                  name={name}
+                  value={form.policy_details[name] || ""}
+                  onChange={handleDetailChange}
+                  style={inputStyle}
+                />
+              </div>
+            ))}
+          </div>
+
+          <button type="submit" disabled={saving}
+            style={{
+              ...buttonStyle,
+              background: saving ? "#475569" : "#16a34a",
+            }}>
+            {saving ? "Saving..." : editingId ? "Update Policy" : "Save Policy"}
+          </button>
+
+          <button type="button"
+            onClick={() => setShowForm(false)}
+            style={{ ...buttonStyle, background: "#475569" }}>
+            Cancel
+          </button>
+        </form>
+      )}
+
+
+      {showBulkForm && (
+        <form onSubmit={handleBulkSubmit} style={{
+          background: "#1e293b",
+          padding: "25px",
+          borderRadius: "12px",
+          marginBottom: "25px",
+          border: "1px solid #334155"
+        }}>
+          <h2>Create One Customer with Multiple Policies</h2>
+
+          <div style={{ display: "flex", gap: "10px", margin: "15px 0" }}>
+            <button type="button"
+              onClick={() => setCustomerMode("existing")}
+              style={{ ...buttonStyle, background: customerMode === "existing" ? "#087fae" : "#475569" }}>
+              Existing Customer
+            </button>
+          </div>
+
+          {customerMode === "existing" ? (
+            <div style={fieldStyle}>
+              <label>Select Customer</label>
+              <select required value={bulkCustomerId}
+                onChange={(e) => setBulkCustomerId(e.target.value)}
+                style={inputStyle}>
+                <option value="">Select Customer</option>
+                {customers.map((c) => (
+                  <option key={c.customer_id} value={c.customer_id}>
+                    {c.customer_code} - {c.customer_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <div style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+              gap: "12px"
+            }}>
+              {[
+                ["customer_name", "Customer Name"],
+                ["email", "Email"],
+                ["phone", "Phone"],
+                ["address", "Address"]
+              ].map(([field, label]) => (
+                <div key={field} style={fieldStyle}>
+                  <label>{label}</label>
+                  <input required={field === "customer_name"}
+                    value={newCustomer[field]}
+                    onChange={(e) => setNewCustomer(old => ({
+                      ...old, [field]: e.target.value
+                    }))}
+                    style={inputStyle} />
+                </div>
+              ))}
+            </div>
+          )}
+
+          <h3 style={{ marginTop: "24px" }}>Policies for this customer</h3>
+
+          {bulkPolicies.map((item, index) => (
+            <div key={index} style={{
+              border: "1px solid #475569",
+              borderRadius: "10px",
+              padding: "18px",
+              marginTop: "15px"
+            }}>
+              <div style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center"
+              }}>
+                <h3>Policy {index + 1}</h3>
+                {bulkPolicies.length > 1 && (
+                  <button type="button"
+                    onClick={() => setBulkPolicies(old => old.filter((_, i) => i !== index))}
+                    style={{ ...buttonStyle, background: "#b91c1c" }}>
+                    Remove Policy
+                  </button>
+                )}
+              </div>
+
+              <div style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: "0 16px"
+              }}>
+                <div style={fieldStyle}>
+                  <label>Policy Type</label>
+                  <select value={item.policy_type}
+                    onChange={(e) => updateBulkPolicy(index, "policy_type", e.target.value)}
+                    style={inputStyle}>
+                    {Object.keys(typeFields).map(type => (
+                      <option key={type}>{type}</option>
+                    ))}
+                  </select>
+                </div>
+
+                <div style={fieldStyle}>
+                  <label>Coverage Amount (₹)</label>
+                  <input required type="number" min="0.01" step="0.01"
+                    value={item.coverage_amount}
+                    onChange={(e) => updateBulkPolicy(index, "coverage_amount", e.target.value)}
+                    style={inputStyle} />
+                </div>
+
+                <div style={fieldStyle}>
+                  <label>Start Date</label>
+                  <input required type="date" value={item.start_date}
+                    onChange={(e) => updateBulkPolicy(index, "start_date", e.target.value)}
+                    style={inputStyle} />
+                </div>
+
+                <div style={fieldStyle}>
+                  <label>End Date</label>
+                  <input required type="date" value={item.end_date}
+                    onChange={(e) => updateBulkPolicy(index, "end_date", e.target.value)}
+                    style={inputStyle} />
+                </div>
+
+                <div style={fieldStyle}>
+                  <label>Status</label>
+                  <select value={item.status}
+                    onChange={(e) => updateBulkPolicy(index, "status", e.target.value)}
+                    style={inputStyle}>
+                    <option>Active</option>
+                    <option>Expired</option>
+                    <option>Pending</option>
+                    <option>Cancelled</option>
+                  </select>
+                </div>
+              </div>
+
+              <h4>{item.policy_type} Details</h4>
+              <div style={{
+                display: "grid",
+                gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                gap: "0 16px"
+              }}>
+                {(typeFields[item.policy_type] || []).map(([field, label]) => (
+                  <div key={field} style={fieldStyle}>
+                    <label>{label}</label>
+                    <input value={item.policy_details[field] || ""}
+                      onChange={(e) => updateBulkDetail(index, field, e.target.value)}
+                      style={inputStyle} />
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <button type="button"
+            onClick={() => setBulkPolicies(old => [
+              ...old, { ...emptyForm, policy_details: {} }
+            ])}
+            style={{ ...buttonStyle, background: "#087fae", marginTop: "18px" }}>
+            + Add Another Policy
+          </button>
+
+          <div style={{ marginTop: "18px" }}>
+            <button type="submit" disabled={saving}
+              style={{ ...buttonStyle, background: "#16a34a" }}>
+              {saving ? "Saving All Policies..." : "Done — Save Customer & All Policies"}
+            </button>
+            <button type="button" disabled={saving}
+              onClick={() => setShowBulkForm(false)}
+              style={{ ...buttonStyle, background: "#475569" }}>
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      {!loading && !error && (
+        <>
+          <p style={{ marginBottom: "15px" }}>
+            Total Policies: {filteredPolicies.length} |
+            Total Customers: {customers.length}
+          </p>
+
+          <div style={{ overflowX: "auto" }}>
+            <table style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              minWidth: "950px",
+            }}>
+              <thead>
+                <tr style={{ background: "#334155", textAlign: "left" }}>
+                  {[
+                    "Policy Number",
+                    "Customer ID",
+                    "Customer",
+                    "Type",
+                    "Coverage",
+                    "Start Date",
+                    "End Date",
+                    "Status",
+                    "Actions",
+                  ].map((heading) => (
+                    <th key={heading} style={{ padding: "13px" }}>
+                      {heading}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+
+              <tbody>
+                {filteredPolicies.map((policy) => (
+                  <tr key={policy.policy_id}>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.policy_number}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.customer_code || "-"}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.customer_name}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.policy_type}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      ₹{Number(policy.coverage_amount).toLocaleString("en-IN")}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.start_date}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.end_date}
+                    </td>
+                    <td style={{ padding: "12px", borderBottom: "1px solid #334155" }}>
+                      {policy.status}
+                    </td>
+                    <td style={{
+                      padding: "12px",
+                      borderBottom: "1px solid #334155",
+                      whiteSpace: "nowrap",
+                    }}>
+                      <button
+                        onClick={() => openEdit(policy)}
+                        style={{ ...buttonStyle, background: "#d97706" }}>
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDelete(policy)}
+                        style={{ ...buttonStyle, background: "#dc2626" }}>
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+
+                {filteredPolicies.length === 0 && (
+                  <tr>
+                    <td colSpan="9" style={{ padding: "20px" }}>
+                      No policies found.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
+
+export default Policies;
